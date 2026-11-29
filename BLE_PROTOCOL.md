@@ -30,6 +30,22 @@ descriptor keeps default permissions, so enabling notifications right after
 bonding still works. On successful authentication the device immediately
 pushes a fresh state snapshot.
 
+### Two-minute connection window
+
+Every cold boot and every wake from shipping sleep opens a **120-second
+connectable pairing window**. The Wi-Fi screen shows the remaining time.
+Opening **Apps → Wi-Fi**, pushing the crown on that screen, or sending the
+serial command `pair` starts a fresh window. No GATT payload changes are
+required in the app.
+
+When the window expires, an existing app connection stays up. With
+`NEARBY_BLE=1`, subsequent advertising is scannable but non-connectable
+(`ADV_TYPE_SCAN_IND`), so Nearby peers keep receiving scan responses while new
+GATT connections are refused until another window is opened. Without Nearby,
+advertising stops. This also applies to previously bonded phones reconnecting
+after a disconnect. Saved Wi-Fi credentials and their normal auto-reconnect
+behavior are unaffected.
+
 If pairing fails with a previously-paired phone (`BLE pairing FAILED` on
 the serial monitor), one side holds a stale bond: forget the device in the
 phone's Bluetooth settings, then erase the device-side bonds. On a breadboard,
@@ -336,13 +352,13 @@ returns to the previous drum with its selected option still focused.
 Confirm on **CREATE →** sends `dca:new:`. Browsing and composing work fully
 standalone; only the final send needs the app.
 
-The **menu screen** is one scrollable list of ten rows: **Feed pet**
-(`feed:req`), **Play** (pet reaction), **Portfolio**, **Units**, **Accessory**,
-**Mood**, **Backdrop**, **Wi-Fi** (Android/iOS app-download QR prompt),
-**Update**, and **Code lock**. Each row keeps its name and current state in
-separate bounded labels. Focused rows scroll into view and use a short
-spring animation; a footer shows the active board's controls. Confirm runs
-the focused row and back returns to the pet screen.
+The **menu screen** is one scrollable list of eleven rows: **Feed pet**
+(`feed:req`), **Play**, **Nearby**, **Portfolio**, **Clothes**, **Mood**,
+**Units**, **Wi-Fi** (pairing + Android/iOS app-download QR prompt), **Update**,
+**Code lock**, and **Ship mode**. Each row keeps its name and current state in
+separate bounded labels. Focused rows scroll into view and use a short spring
+animation; a footer shows the active board's controls. Confirm runs the focused
+row and back returns to the pet screen.
 
 **Parental lock (optional).** The Code lock row opens a 4-digit code pad:
 with no code stored it sets one (entered twice), with a code stored it
@@ -444,11 +460,12 @@ authoritative); it resumes on disconnect for offline mode.
 
 ## Waiting-for-sync scene
 
-While the device advertises (no app connected), the pet blends to the
-`waiting` mood (0.45 s, like any `mood:` write) and a spinner with a
+During the connectable pairing window with no app connected, the pet blends to
+the `waiting` mood (0.45 s, like any `mood:` write) and a spinner with a
 "waiting for connection" caption plays at the top of the screen (LVGL).
-On connect the spinner disappears and the pet blends back to its previous
-mood; on disconnect the scene returns.
+On connect or pairing-window expiry the spinner disappears and the pet blends
+back to its previous mood; on disconnect during an active window the scene
+returns.
 
 ## Firmware rendering notes (what the device reproduces)
 
@@ -501,4 +518,5 @@ updates remain on the existing MITM-secured GATT path.
 `NEARBY_SIM=1` supplies three explicitly marked simulated peers for UI testing
 without radio. `NEARBY_BLE=1` enables real scan-response advertising and
 low-duty-cycle active scans, paused while the phone is connected or the display
-sleeps. Real BLE remains disabled until the PCB radio-enable brownout is fixed.
+sleeps. After the two-minute phone-pairing window, Nearby advertising switches
+to scannable non-connectable packets rather than stopping.

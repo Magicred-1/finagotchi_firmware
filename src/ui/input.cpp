@@ -164,8 +164,11 @@ void onConfirm(float nowSec) {
   // OTA confirm screen: push/long = schedule the update + reboot into OTA
   // mode (nothing else on that screen to act on).
   if (uiScreenOtaActive()) { uiScreenOtaConfirm(); return; }
-  // Connect QR prompt is static: no action while it's up (only back).
-  if (uiScreenConnectActive()) return;
+  // Connect QR prompt: push opens a fresh two-minute pairing window.
+  if (uiScreenConnectActive()) {
+    if (g_ui.actions.startPairing) g_ui.actions.startPairing();
+    return;
+  }
   if (uiScreenNearbyActive()) { uiScreenNearbyActivate(); return; }
   lv_obj_t* act = lv_screen_active();
   Serial.println("ACTION confirm");

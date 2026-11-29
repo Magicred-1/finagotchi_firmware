@@ -105,6 +105,15 @@ void confirm() { play(PAT_CONFIRM, 35); }
 void back()    { play(PAT_BACK, 25); }
 void chime()   { play(PAT_CHIME, 50); }
 
+void stop() {
+  active = nullptr;
+  motorOn = false;
+  ledcWrite(BUZZ_CH, 0);
+  ledcWrite(MOTOR_CH, 0);
+  digitalWrite(BUZZER_PIN, LOW);
+  digitalWrite(MOTOR_PIN, LOW);
+}
+
 } // namespace feedback
 
 #else  // breadboard build: no buzzer/motor hardware — all no-ops
@@ -116,6 +125,7 @@ void click() {}
 void confirm() {}
 void back() {}
 void chime() {}
+void stop() {}
 } // namespace feedback
 
 #endif // FINAGOTCHI_PCB_V1

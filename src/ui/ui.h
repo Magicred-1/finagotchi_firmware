@@ -37,6 +37,8 @@ struct Actions {
   void (*otaConfirm)();                 // OTA confirm screen: push = schedule + reboot
   void (*otaCancel)();                  // OTA confirm screen: cancel (BLE status)
   uint32_t (*pinLockoutMs)();           // lock screen: ms left in a wrong-code lockout
+  void (*startPairing)();               // Wi-Fi row / push: 2-minute pairing window
+  void (*shippingSleep)();              // menu "Ship mode": deep sleep, GPIO4 wake
 };
 
 void begin(TFT_eSPI* tft, FinagotchiPet* pet, const Actions& actions);

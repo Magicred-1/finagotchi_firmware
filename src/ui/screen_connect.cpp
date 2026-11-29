@@ -3,8 +3,8 @@
 
   The fixed iOS/Android links are pre-generated RGB565 images, so opening
   this screen needs no QR canvas or encoder allocation. Crown rotation switches
-  platform, long-press cancels, and the bottom row reports the existing BLE
-  provisioning flow without ever displaying credentials.
+  platform, push starts a two-minute pairing window, long-press cancels, and
+  the bottom row reports provisioning without ever displaying credentials.
 */
 
 #include "ui_internal.h"
@@ -72,7 +72,7 @@ lv_obj_t* buildConnectScreen() {
   lv_obj_t* hint = uiThemeLabel(connScr, &lv_font_montserrat_12, UI_COL_PRIMARY);
   uiThemeTextBounds(hint, 140, 16);
   lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text(hint, "rotate platform  " LV_SYMBOL_BULLET "  hold back");
+  lv_label_set_text(hint, "push pair  " LV_SYMBOL_BULLET "  rotate platform");
   lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -16);
 
   return connScr;

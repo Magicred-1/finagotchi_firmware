@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr uint8_t ROW_COUNT = 10;
+constexpr uint8_t ROW_COUNT = 11;
 constexpr uint8_t ROW_FEED = 0;
 constexpr uint8_t ROW_PLAY = 1;
 constexpr uint8_t ROW_NEARBY = 2;
@@ -27,6 +27,7 @@ constexpr uint8_t ROW_UNITS = 6;
 constexpr uint8_t ROW_WIFI = 7;
 constexpr uint8_t ROW_UPDATE = 8;
 constexpr uint8_t ROW_LOCK = 9;
+constexpr uint8_t ROW_POWER = 10;
 
 struct RowDef {
   const char* name;
@@ -46,6 +47,7 @@ const RowDef ROWS[ROW_COUNT] = {
   { "Wi-Fi",     LV_SYMBOL_WIFI,      false, 0x91BEE9, "pair + setup" },
   { "Update",    LV_SYMBOL_DOWNLOAD,  false, 0xF8B43C, "check firmware" },
   { "Code lock", LV_SYMBOL_EYE_CLOSE, false, 0xF36F7C, "protect plans" },
+  { "Ship mode", LV_SYMBOL_POWER,     false, 0x8FA8C9, "crown wakes" },
 };
 
 char accessoryName[12] = "none";
@@ -96,6 +98,7 @@ void infoFill() {
     else if (i == ROW_WIFI)      text = wifiName;
     else if (i == ROW_UPDATE)    text = fwInfo;
     else if (i == ROW_LOCK)      text = lockName;
+    else if (i == ROW_POWER)     text = "sleep";
     lv_label_set_text(rowInfo[i], text);
   }
 }
@@ -167,9 +170,13 @@ void activate(uint8_t idx, float nowSec) {
       break;
     case ROW_ACCESSORY: uiScreenStyleShow(StylePicker::Clothes); break;
     case ROW_MOOD:      uiScreenStyleShow(StylePicker::Mood); break;
-    case ROW_WIFI:      uiScreenConnectShow(); break;
+    case ROW_WIFI:
+      if (a.startPairing) a.startPairing();
+      uiScreenConnectShow();
+      break;
     case ROW_UPDATE:    if (a.checkUpdate) a.checkUpdate(); break;
     case ROW_LOCK:      if (a.parentalLock) a.parentalLock(); break;
+    case ROW_POWER:     if (a.shippingSleep) a.shippingSleep(); break;
   }
 }
 

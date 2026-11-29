@@ -37,6 +37,15 @@ only — requires an encrypted/bonded link):
 Exactly one `\n` separator, no trailing newline. The write is rejected by
 the BLE stack unless the link is bonded/encrypted — pair first.
 
+**Connection-window behavior:** cold boot and shipping-sleep wake allow GATT
+connections for 120 seconds. Apps → Wi-Fi, crown-push on that screen, or the
+serial `pair` command opens another window. Expiry never drops an established
+app link. With Nearby enabled, later advertisements remain scannable for peers
+but are non-connectable; otherwise advertising stops. Reconnection therefore
+requires a fresh window even for an already bonded phone. This is an
+advertising-policy change only: GATT UUIDs, payloads, pairing security, and
+Wi-Fi provisioning writes are unchanged.
+
 **Auto-push:** the app sends this 2-field write with the phone's current
 Wi-Fi credentials on *every* BLE connect, not just during first-time setup.
 Firmware compares ssid+pass against the stored NVS credentials and no-ops

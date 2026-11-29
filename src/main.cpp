@@ -45,6 +45,7 @@
 #include <sys/time.h>
 #include <esp_sntp.h>   // SNTP sync callback (late NTP -> timeSynced)
 #include <esp_ota_ops.h>   // first-boot self-test after an OTA (rollback)
+#include <esp_sleep.h>     // shipping sleep + crown/button wake
 #if SHOW_RESET_REASON || LOW_POWER_RADIO_TEST
 #include <esp_bt.h>
 #include <esp_bt_main.h>
@@ -123,6 +124,14 @@ constexpr const char* PROV_CHARACTERISTIC_UUID = "0000f1a2-0000-1000-8000-00805f
 BLEServer*         pServer = nullptr;
 BLECharacteristic* pCharacteristic = nullptr;
 volatile bool      appConnected = false;
+
+constexpr uint32_t PAIRING_WINDOW_MS = 120000;
+volatile bool      pairingActive = false;
+uint32_t           pairingStartedAt = 0;
+uint32_t           pairingStatusAt = 0;
+
+void startPairingWindow();
+void actionShippingSleep();
 
 const char* STAGE_NAMES[kPetStateCount] = { "egg", "coinling", "hodler", "whale" };
 uint8_t  subStage = 1;
@@ -1022,12 +1031,72 @@ void pollSerial() {
       portEXIT_CRITICAL(&provMux);
       havePendingSsid = false;
       port->println("SER: provisioning...");
+    } else if (strcmp(serBuf, "pair") == 0) {
+      startPairingWindow();
+    } else if (strcmp(serBuf, "ship") == 0) {
+      actionShippingSleep();
     } else if (strcmp(serBuf, "help") == 0) {
-      port->println("SER: wifi:MySSID <enter>, then the password <enter>");
+      port->println("SER: wifi:MySSID <enter>, then password; pair; ship");
     } else {
       port->printf("SER: unknown command '%s' (try 'help')\n", serBuf);
     }
   }
+}
+
+// Outside the pairing window, Nearby uses scannable non-connectable
+// advertising. Peers still receive the scan response, but a phone must use
+// the Wi-Fi screen to open a fresh connection/pairing window.
+void applyBleAdvertisingState() {
+  if (kNoRadioDemo || !pServer) return;
+  BLEAdvertising* advertising = pServer->getAdvertising();
+  if (pairingActive) {
+    advertising->setAdvertisementType(ADV_TYPE_IND);
+  } else if (nearbyRadioEnabled()) {
+    advertising->setAdvertisementType(ADV_TYPE_SCAN_IND);
+  } else {
+    advertising->stop();
+    return;
+  }
+  if (!appConnected) advertising->start();
+}
+
+void startPairingWindow() {
+  if (kNoRadioDemo || !pServer) return;
+  pairingActive = true;
+  pairingStartedAt = millis();
+  pairingStatusAt = 0;
+  applyBleAdvertisingState();
+  ui::setSyncWait(!appConnected);
+  ui::setConnectStatus(appConnected ? "connected - share Wi-Fi" : "pairing: 120 s");
+  ui::showOverlay("Pairing mode: 2 min", 2500);
+  Serial.println("PAIRING: connectable window open for 120 s");
+}
+
+void servicePairingWindow(uint32_t nowMs) {
+  if (kNoRadioDemo || !pairingActive) return;
+  uint32_t elapsed = nowMs - pairingStartedAt;
+  if (elapsed < PAIRING_WINDOW_MS) {
+    if (!appConnected && !passkeyPending && nowMs - pairingStatusAt >= 1000) {
+      pairingStatusAt = nowMs;
+      char status[32];
+      snprintf(status, sizeof(status), "pairing: %lu s",
+               static_cast<unsigned long>((PAIRING_WINDOW_MS - elapsed + 999) / 1000));
+      ui::setConnectStatus(status);
+    }
+    return;
+  }
+
+  pairingActive = false;
+  applyBleAdvertisingState();
+  ui::setSyncWait(false);
+  ui::setConnectStatus(appConnected ? "connected - share Wi-Fi"
+                                    : (nearbyRadioEnabled() ? "Nearby on - push to pair"
+                                                            : "push to pair"));
+  Serial.println(appConnected
+      ? "PAIRING: window closed; current app link kept"
+      : (nearbyRadioEnabled()
+          ? "PAIRING: window closed; non-connectable Nearby advertising continues"
+          : "PAIRING: window closed; BLE advertising stopped"));
 }
 
 // These callbacks run on the Bluedroid BTC task. LVGL is NOT thread-safe:
@@ -1051,11 +1120,11 @@ class SrvCallbacks : public BLEServerCallbacks {
     // (units: interval in 1.25 ms, timeout in 10 ms)
     s->updateConnParams(param->connect.remote_bda, 24, 40, 0, 500);
   }
-  void onDisconnect(BLEServer* s) override {
+  void onDisconnect(BLEServer*) override {
     appConnected = false;
     linkUiPending = true;     // loop: spinner, status, clearLook
     dcaNudgePending = true;   // overdue nudge may apply again offline
-    s->getAdvertising()->start();    // keep advertising for the next connection
+    applyBleAdvertisingState();  // connectable only during the pairing window
     Serial.println("App disconnected (demo resumed).");
   }
 };
@@ -1194,9 +1263,8 @@ void setupBLE(bool wipeBonds) {
 
   BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->start();
 
-  Serial.println("BLE ready. Pair with Finagotchi app.");
+  Serial.println("BLE GATT ready; advertising starts with the pairing window.");
 }
 
 // ---------------------------------------------------------------------------
@@ -2555,6 +2623,36 @@ void backlightSet(uint8_t duty) {
 #endif
 }
 
+void actionShippingSleep() {
+#ifdef FINAGOTCHI_PCB_V1
+  ui::showOverlay("Ship mode\nhold crown to wake", 2500);
+#else
+  ui::showOverlay("Ship mode\nhold left to wake", 2500);
+#endif
+  uint32_t showUntil = millis() + 800;
+  while (static_cast<int32_t>(millis() - showUntil) < 0) {
+    ui::pump();
+    delay(10);
+  }
+
+  esp_err_t wakeErr = esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0);
+  if (wakeErr != ESP_OK) {
+    Serial.printf("SHIP: wake setup failed: %s (%d)\n", esp_err_to_name(wakeErr), wakeErr);
+    ui::showOverlay("Sleep unavailable", 2500);
+    return;
+  }
+
+  feedback::stop();
+  pairingActive = false;
+  if (pServer) pServer->getAdvertising()->stop();
+  backlightSet(0);
+  ui::screenSleep();
+  Serial.println("SHIP: deep sleep; GPIO4 LOW wakes into a 120 s pairing window");
+  Serial.println("SHIP: seven-pin display backlight remains powered by VCC");
+  Serial.flush();
+  esp_deep_sleep_start();
+}
+
 void showSplash(uint32_t durationMs) {
   const uint16_t navy = tft.color565(0x0B, 0x28, 0x58);
   const uint16_t text = tft.color565(0xF6, 0xFA, 0xFF);
@@ -2640,6 +2738,9 @@ void setup() {
   delay(200);
   Serial.println("\nfinagotchi_firmware starting...");
   Serial.printf("BOOT: reset reason=%d\n", static_cast<int>(esp_reset_reason()));
+  const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+  const bool shippingWake = wakeCause == ESP_SLEEP_WAKEUP_EXT0;
+  if (shippingWake) Serial.println("BOOT: crown/button wake from shipping sleep");
   Serial0.println("UART0 Wi-Fi diagnostics ready");
 
 #if DISPLAY_TEST_ONLY
@@ -2711,7 +2812,8 @@ void setup() {
 #if DISABLE_RECOVERY_CHECK
   bool wipeBonds = false;
 #else
-  bool wipeBonds = ui::recoveryRequested();
+  // Waking with the crown held must not erase the owner's bonds or code.
+  bool wipeBonds = !shippingWake && ui::recoveryRequested();
 #endif
   if (wipeBonds) {
     pinSet = false;
@@ -2767,7 +2869,8 @@ void setup() {
                           actionCycleBackdrop, actionTogglePause, actionCreatePlan,
                           actionParentalLock, actionPinCheck, actionPinStore,
                           actionPinClear, actionCheckUpdate, actionOtaConfirmed,
-                          actionOtaCancelled, actionPinLockoutMs };
+                          actionOtaCancelled, actionPinLockoutMs,
+                          startPairingWindow, actionShippingSleep };
   ui::begin(&tft, &pet, actions);
   ui::setSubStage(subStage);
   ui::setLocked(pinSet);                     // parental gate (NVS "fina"/"pinset")
@@ -2792,10 +2895,11 @@ void setup() {
   setupBattery();
   feedback::begin();          // PCB v1: buzzer GPIO17 + haptic GPIO18 (no-op off-PCB)
   nearbyBegin();
+  startPairingWindow();
   Serial.printf("heap after UI: %u free, %u min-free\n",
                 ESP.getFreeHeap(), ESP.getMinFreeHeap());
   blePushState(pet.state());
-  ui::setSyncWait(!kNoRadioDemo);
+  ui::setSyncWait(!kNoRadioDemo && pairingActive);
 
   if (!kNoRadioDemo) {
     // Standalone DCA mirror: polls the relay + price feeds while the app is
@@ -2825,6 +2929,7 @@ void loop() {
   uint32_t nowMs = millis();
   float nowSec = nowMs / 1000.0f;
 
+  servicePairingWindow(nowMs);
   nearbyUpdate(appConnected, ui::screenSleeping(), pet.state(), pet.mood(), pet.item());
   uint32_t waveFrom;
   if (nearbyTakeWave(waveFrom)) {
@@ -2911,8 +3016,9 @@ void loop() {
     bool up = appConnected;
     ui::setAppConnected(up);
     pet.setAmbientActivities(!up, nowSec);
-    ui::setSyncWait(!up);
-    ui::setConnectStatus(up ? "connected - share Wi-Fi" : "waiting for app");
+    ui::setSyncWait(!up && pairingActive);
+    ui::setConnectStatus(up ? "connected - share Wi-Fi"
+                            : (pairingActive ? "pairing: 120 s" : "push to pair"));
     if (!up) pet.clearLook(nowSec);
   }
 
@@ -2947,7 +3053,8 @@ void loop() {
     ui::setWifiOnline(wifiOnlineState);
     ui::setMenuWifi(wifiOnlineState ? "online" : (wifiSsid[0] ? "saved" : "not set"));
     ui::setConnectStatus(wifiOnlineState ? "online"
-                         : (appConnected ? "connected - share Wi-Fi" : "offline"));
+                         : (appConnected ? "connected - share Wi-Fi"
+                                         : (pairingActive ? "pairing - open app" : "push to pair")));
   }
 
   // Pairing passkey panel rides over everything while pairing is pending.
@@ -2963,7 +3070,8 @@ void loop() {
     passkeyShown = true;
   } else if (!passkeyPending && passkeyShown) {
     ui::hidePasskey();
-    ui::setConnectStatus(appConnected ? "connected - share Wi-Fi" : "waiting for app");
+    ui::setConnectStatus(appConnected ? "connected - share Wi-Fi"
+                                      : (pairingActive ? "pairing - enter code" : "push to pair"));
     passkeyShown = false;
   }
 
