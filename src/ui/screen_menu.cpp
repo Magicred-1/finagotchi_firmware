@@ -1,14 +1,11 @@
 /*
-  screen_menu.cpp — one scrollable launcher with bounded per-row state.
-  Feed, Play, Portfolio, Units, cosmetics, Wi-Fi, Update and Code lock use
-  consistent focus/confirm/back semantics. Frequent actions come first, and
-  the previous row stays focused across lazy rebuilds.
+  screen_menu.cpp — the menu: one list of bubbles with pixel icons.
 
-  Focused rows scroll into view and pop gently; each row keeps its name and
-  state in separate bounded labels. A footer shows the active board's
-  controls. The screen is built lazily and freed on exit to protect the heap.
-  The focus group holds visible rows only (uiGroupSet); BLE/state actions
-  live in main.cpp (ui::Actions).
+  Frequent actions come first, and the last used row stays focused across
+  rebuilds. The focused bubble sits in the middle, white and a little wider;
+  the line under the title says what it does. The screen is built lazily and
+  freed on exit to protect the heap. The focus group holds the rows
+  (uiGroupSet); BLE/state actions live in main.cpp (ui::Actions).
 */
 
 #include "ui_internal.h"
@@ -16,136 +13,95 @@
 
 namespace {
 
-constexpr uint8_t ROW_COUNT = 11;
-constexpr uint8_t ROW_FEED = 0;
-constexpr uint8_t ROW_PLAY = 1;
-constexpr uint8_t ROW_NEARBY = 2;
-constexpr uint8_t ROW_PORTFOLIO = 3;
-constexpr uint8_t ROW_ACCESSORY = 4;
-constexpr uint8_t ROW_MOOD = 5;
-constexpr uint8_t ROW_UNITS = 6;
-constexpr uint8_t ROW_WIFI = 7;
-constexpr uint8_t ROW_UPDATE = 8;
-constexpr uint8_t ROW_LOCK = 9;
-constexpr uint8_t ROW_POWER = 10;
+enum Row : uint8_t {
+  ROW_FEED, ROW_PLAY, ROW_NEARBY, ROW_PORTFOLIO, ROW_CLOTHES, ROW_MOOD,
+  ROW_UNITS, ROW_WIFI, ROW_UPDATE, ROW_LOCK, ROW_POWER, ROW_COUNT,
+};
 
 struct RowDef {
   const char* name;
-  const char* glyph;
-  bool primary;
-  uint32_t accent;
-  const char* hint;
+  const lv_image_dsc_t* icon;
+  const char* about;    // under the title
+  const char* action;   // "Push to ..."
 };
 const RowDef ROWS[ROW_COUNT] = {
-  { "Feed pet",  LV_SYMBOL_PLUS,      true,  0x7ED6A7, "feed +5" },
-  { "Play",      LV_SYMBOL_PLAY,      false, 0xF8B43C, "random trick" },
-  { "Nearby",    LV_SYMBOL_GPS,       false, 0x69D6CD, "find pets" },
-  { "Portfolio", LV_SYMBOL_LIST,      false, 0x8DC9F6, "view plans" },
-  { "Clothes",   LV_SYMBOL_IMAGE,     false, 0xC4B5FD, "choose outfit" },
-  { "Mood",      ":)",                false, 0xF36F7C, "change mood" },
-  { "Units",     LV_SYMBOL_REFRESH,   false, 0x69D6CD, "USD or SOL" },
-  { "Wi-Fi",     LV_SYMBOL_WIFI,      false, 0x91BEE9, "pair + setup" },
-  { "Update",    LV_SYMBOL_DOWNLOAD,  false, 0xF8B43C, "check firmware" },
-  { "Code lock", LV_SYMBOL_EYE_CLOSE, false, 0xF36F7C, "protect plans" },
-  { "Ship mode", LV_SYMBOL_POWER,     false, 0x8FA8C9, "crown wakes" },
+  { "Feed",       &icon_feed,    "A treat for your pet",  "feed" },
+  { "Play",       &icon_play,    "Games with your pet",   "open" },
+  { "Nearby",     &icon_nearby,  "Wave at other pets",    "open" },
+  { "Portfolio",  &icon_coins,   "Plans and next buys",   "open" },
+  { "Clothes",    &icon_clothes, "Try on an outfit",      "open" },
+  { "Mood",       &icon_mood,    "How it looks at you",   "open" },
+  { "Units",      &icon_units,   "Amounts in USD or SOL", "switch" },
+  { "Wi-Fi",      &icon_wifi,    "Pair with the app",     "open" },
+  { "Update",     &icon_update,  "Look for new firmware", "check" },
+  { "Code lock",  &icon_lock,    "Keep plans private",    "open" },
+  { "Ship mode",  &icon_moon,    "Turns the device off",  "turn off" },
 };
 
 char accessoryName[12] = "none";
 char moodName[12] = "calm";
-char backdropName[12] = "default";
 char lockName[8] = "off";
 char wifiName[33] = "not set";
-char fwInfo[12];
 
 lv_obj_t* menuScr;
 lv_obj_t* list;
-lv_obj_t* counter;
+lv_obj_t* about;
 uint8_t menuFocusIdx = 0;
 lv_obj_t* row[ROW_COUNT];
-lv_obj_t* rowChip[ROW_COUNT];
-lv_obj_t* rowGlyph[ROW_COUNT];
+lv_obj_t* rowIcon[ROW_COUNT];
 lv_obj_t* rowName[ROW_COUNT];
 lv_obj_t* rowInfo[ROW_COUNT];
 
-const lv_font_t* CHIP_FONT = &lv_font_montserrat_16;
-
-// A watchOS-like app list: one bold centered row, quiet graphite neighbours,
-// and colorful squircle app icons. Padding lets every row reach the center.
-constexpr int32_t ROW_W     = 184;
-constexpr int32_t ROW_H     = 48;
-constexpr int32_t ROW_GAP   = 6;
+// The middle row lands on y 124. Padding lets every row reach it.
+constexpr int32_t ROW_W = 192;
+constexpr int32_t ROW_H = 46;
+constexpr int32_t ROW_GAP = 4;
 constexpr int32_t ROW_PITCH = ROW_H + ROW_GAP;
-constexpr int32_t MENU_LIST_H    = 156;
-constexpr int32_t MENU_LIST_PAD  = (MENU_LIST_H - ROW_H) / 2;
-constexpr int32_t ROW_NAME_W = 76;
-constexpr int32_t ROW_INFO_W = 48;
+constexpr int32_t LIST_Y = 51;
+constexpr int32_t LIST_VIEW_H = 3 * ROW_H + 2 * ROW_GAP;
 
-lv_obj_t* focusedRow() {
-  return lv_group_get_focused(g_ui.group);
+uint8_t indexOf(lv_obj_t* obj) {
+  return static_cast<uint8_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(obj)));
+}
+
+const char* infoText(uint8_t i) {
+  switch (i) {
+    case ROW_CLOTHES: return accessoryName;
+    case ROW_MOOD:    return moodName;
+    case ROW_UNITS:   return g_ui.amountInSol ? "SOL" : "USD";
+    case ROW_WIFI:    return wifiName;
+    case ROW_UPDATE:  return FW_VERSION;
+    case ROW_LOCK:    return lockName;
+    default:          return "";
+  }
 }
 
 void infoFill() {
   if (!list) return;
-  for (uint8_t i = 0; i < ROW_COUNT; i++) {
-    const char* text = "";
-    if (i == ROW_FEED)           text = "+5";
-    else if (i == ROW_PLAY)      text = "react";
-    else if (i == ROW_NEARBY)    text = "radar";
-    else if (i == ROW_PORTFOLIO) text = "plans";
-    else if (i == ROW_UNITS)     text = g_ui.amountInSol ? "SOL" : "USD";
-    else if (i == ROW_ACCESSORY) text = accessoryName;
-    else if (i == ROW_MOOD)      text = moodName;
-    else if (i == ROW_WIFI)      text = wifiName;
-    else if (i == ROW_UPDATE)    text = fwInfo;
-    else if (i == ROW_LOCK)      text = lockName;
-    else if (i == ROW_POWER)     text = "sleep";
-    lv_label_set_text(rowInfo[i], text);
-  }
+  for (uint8_t i = 0; i < ROW_COUNT; i++) lv_label_set_text(rowInfo[i], infoText(i));
 }
 
-// Focused rows invert to system blue; children need manual color swaps.
 void rowPaint(uint8_t i, bool focused) {
-  lv_obj_set_style_text_color(rowName[i], focused ? UI_COL_ON_PRIMARY : UI_COL_TEXT, 0);
-  lv_obj_set_style_text_color(rowInfo[i], focused ? UI_COL_ON_PRIMARY : UI_COL_MUTED, 0);
-  lv_color_t accent = lv_color_hex(ROWS[i].accent);
-  lv_obj_set_style_bg_color(rowChip[i], focused ? UI_COL_ON_PRIMARY : accent, 0);
-  lv_obj_set_style_bg_opa(rowChip[i],
-      (focused || ROWS[i].primary) ? LV_OPA_COVER : LV_OPA_40, 0);
-  lv_obj_set_style_text_color(rowGlyph[i],
-      focused ? UI_COL_PRIMARY
-              : (ROWS[i].primary ? UI_COL_ON_PRIMARY : accent), 0);
-  lv_obj_set_style_text_opa(rowName[i], focused ? LV_OPA_COVER : LV_OPA_80, 0);
-  lv_obj_set_style_text_opa(rowInfo[i], focused ? LV_OPA_COVER : LV_OPA_60, 0);
-}
-
-void counterFill(uint8_t i) {
-  if (!counter) return;
-  char buf[32];
-  snprintf(buf, sizeof(buf), "%u of %u  " LV_SYMBOL_BULLET "  %s",
-           static_cast<unsigned>(i + 1), static_cast<unsigned>(ROW_COUNT), ROWS[i].hint);
-  lv_label_set_text(counter, buf);
+  lv_obj_set_style_text_color(rowName[i], focused ? UI_COL_INK : UI_COL_TEXT, 0);
+  lv_obj_set_style_text_color(rowInfo[i], focused ? UI_COL_INK_MUTED : UI_COL_MUTED, 0);
 }
 
 void rowFocused(lv_event_t* e) {
-  lv_obj_t* f = lv_event_get_target_obj(e);
-  uint8_t i = static_cast<uint8_t>(
-      reinterpret_cast<intptr_t>(lv_obj_get_user_data(f)));
+  uint8_t i = indexOf(lv_event_get_target_obj(e));
   menuFocusIdx = i;
   lv_obj_scroll_to_y(list, static_cast<int32_t>(i) * ROW_PITCH, LV_ANIM_ON);
   rowPaint(i, true);
-  counterFill(i);
-  uiThemeNudge(rowGlyph[i], -2);
+  uiBubbleFocus(row[i], true);
+  uiNudge(rowIcon[i], -4);
+  lv_label_set_text(about, ROWS[i].about);
+  uiSceneDots(menuScr, UiDots::Right, ROW_COUNT, i);
+  uiSceneHintAction(menuScr, ROWS[i].action);
 }
 
 void rowDefocused(lv_event_t* e) {
-  lv_obj_t* f = lv_event_get_target_obj(e);
-  uint8_t i = static_cast<uint8_t>(
-      reinterpret_cast<intptr_t>(lv_obj_get_user_data(f)));
+  uint8_t i = indexOf(lv_event_get_target_obj(e));
   rowPaint(i, false);
-}
-
-void pressPulse(lv_obj_t* obj) {
-  uiThemePress(obj);
+  uiBubbleFocus(row[i], false);
 }
 
 void activate(uint8_t idx, float nowSec) {
@@ -163,12 +119,12 @@ void activate(uint8_t idx, float nowSec) {
       if (g_ui.solUsd > 0.0f) {
         uiScreenDcaToggleAmountUnit();
         infoFill();
-        uiThemeNudge(rowInfo[idx], g_ui.amountInSol ? -4 : 4);
+        uiNudge(rowInfo[idx], g_ui.amountInSol ? -4 : 4);
       } else {
-        ui::enqueueToast("SOL price unavailable");
+        ui::enqueueToast("No SOL price yet");
       }
       break;
-    case ROW_ACCESSORY: uiScreenStyleShow(StylePicker::Clothes); break;
+    case ROW_CLOTHES:   uiScreenStyleShow(StylePicker::Clothes); break;
     case ROW_MOOD:      uiScreenStyleShow(StylePicker::Mood); break;
     case ROW_WIFI:
       if (a.startPairing) a.startPairing();
@@ -180,104 +136,54 @@ void activate(uint8_t idx, float nowSec) {
   }
 }
 
-void rowClicked(lv_event_t* e) {
-  // Keypad ENTER delivers LV_EVENT_CLICKED on the focused row.
-  lv_obj_t* t = lv_event_get_target_obj(e);
-  uint8_t idx = static_cast<uint8_t>(
-      reinterpret_cast<intptr_t>(lv_obj_get_user_data(t)));
-  pressPulse(row[idx]);
-  activate(idx, millis() / 1000.0f);
-}
-
-} // namespace
-
-// Internal builder: the widgets are allocated on first show (lazy) and
-// freed again on exit — eager creation in ui::begin() exhausted the boot
-// heap. Row names are cached file-statics, so a rebuild always reflects
-// the latest BLE-pushed state.
-lv_obj_t* buildMenuScreen() {
+void buildMenuScreen() {
   menuScr = lv_obj_create(nullptr);
-  uiThemeScreen(menuScr);
-  snprintf(fwInfo, sizeof(fwInfo), "v%s", FW_VERSION);
+  uiScene(menuScr, sky::Scene::LIST);
 
-  lv_obj_t* title = uiThemeLabel(menuScr, &lv_font_montserrat_16, UI_COL_TEXT);
+  lv_obj_t* title = uiLabel(menuScr, &dm_sans_16, UI_COL_TEXT);
   lv_label_set_text(title, "Apps");
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 11);
+  about = uiLabelBox(menuScr, &dm_sans_12, UI_COL_MUTED, 150);
+  lv_obj_align(about, LV_ALIGN_TOP_MID, 0, 32);
 
-  counter = uiThemeLabel(menuScr, &lv_font_montserrat_12, UI_COL_MUTED);
-  lv_obj_align(counter, LV_ALIGN_TOP_MID, 0, 30);
-
-  list = lv_obj_create(menuScr);
-  lv_obj_set_size(list, ROW_W + 8, MENU_LIST_H);
-  lv_obj_align(list, LV_ALIGN_CENTER, 0, 2);
-  lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(list, 0, 0);
-  lv_obj_set_style_pad_hor(list, 4, 0);
-  lv_obj_set_style_pad_ver(list, MENU_LIST_PAD, 0);
-  lv_obj_set_style_pad_row(list, ROW_GAP, 0);
-  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_scroll_dir(list, LV_DIR_VER);
-  lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
-  lv_obj_set_scroll_elastic(list, false);
+  list = uiBubbleList(menuScr, ROW_W + 8, LIST_VIEW_H, ROW_GAP);
+  lv_obj_align(list, LV_ALIGN_TOP_MID, 0, LIST_Y);
+  lv_obj_set_style_pad_ver(list, ROW_PITCH, 0);
 
   for (uint8_t i = 0; i < ROW_COUNT; i++) {
-    row[i] = lv_obj_create(list);
-    lv_obj_set_size(row[i], ROW_W, ROW_H);
-    lv_obj_set_scroll_on_focus(row[i], false);
-    uiThemeGlass(row[i], true);
-    lv_obj_set_style_radius(row[i], UI_RADIUS_CARD, 0);
-    lv_obj_set_style_bg_color(row[i], UI_COL_PRIMARY, LV_STATE_FOCUSED);
-    lv_obj_set_style_bg_opa(row[i], LV_OPA_COVER, LV_STATE_FOCUSED);
-    lv_obj_set_style_border_width(row[i], 0, LV_STATE_FOCUSED);
-    lv_obj_set_clickable(row[i], true);
+    row[i] = uiBubble(list, ROW_W, ROW_H);
     lv_obj_set_user_data(row[i], reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-    lv_obj_add_event_cb(row[i], rowClicked, LV_EVENT_CLICKED, nullptr);
     lv_obj_add_event_cb(row[i], rowFocused, LV_EVENT_FOCUSED, nullptr);
     lv_obj_add_event_cb(row[i], rowDefocused, LV_EVENT_DEFOCUSED, nullptr);
 
-    rowChip[i] = lv_obj_create(row[i]);
-    lv_obj_set_size(rowChip[i], 32, 32);
-    lv_obj_align(rowChip[i], LV_ALIGN_LEFT_MID, 8, 0);
-    lv_obj_set_style_radius(rowChip[i], UI_RADIUS_SMALL, 0);
-    lv_obj_set_style_border_width(rowChip[i], 0, 0);
-    lv_obj_set_style_pad_all(rowChip[i], 0, 0);
-    lv_obj_set_scrollable(rowChip[i], false);
-    lv_obj_set_clickable(rowChip[i], false);
+    rowIcon[i] = uiIcon(row[i], ROWS[i].icon);
+    lv_obj_align(rowIcon[i], LV_ALIGN_LEFT_MID, 20, 0);
 
-    rowGlyph[i] = uiThemeLabel(rowChip[i], CHIP_FONT, UI_COL_TEXT);
-    lv_label_set_text(rowGlyph[i], ROWS[i].glyph);
-    lv_obj_center(rowGlyph[i]);
-
-    rowName[i] = uiThemeLabel(row[i], &lv_font_montserrat_16, UI_COL_TEXT);
-    uiThemeTextBounds(rowName[i], ROW_NAME_W, 20);
+    rowName[i] = uiLabel(row[i], &dm_sans_16, UI_COL_TEXT);
     lv_label_set_text(rowName[i], ROWS[i].name);
-    lv_obj_align(rowName[i], LV_ALIGN_LEFT_MID, 46, 0);
+    lv_obj_align(rowName[i], LV_ALIGN_LEFT_MID, 54, 0);
 
-    rowInfo[i] = uiThemeLabel(row[i], &lv_font_montserrat_12, UI_COL_MUTED);
-    uiThemeTextBounds(rowInfo[i], ROW_INFO_W, 16);
-    lv_obj_set_style_text_align(rowInfo[i], LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(rowInfo[i], LV_ALIGN_RIGHT_MID, -10, 0);
-
-    rowPaint(i, false);
+    rowInfo[i] = uiLabelBox(row[i], &dm_sans_12, UI_COL_MUTED, 50, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_align(rowInfo[i], LV_ALIGN_RIGHT_MID, -18, 0);
   }
 
-  uiThemeControlHint(menuScr, "select");
+  uiSceneHint(menuScr, ROWS[menuFocusIdx].action);
   infoFill();
-  counterFill(0);
-  return menuScr;
 }
+
+} // namespace
 
 void uiScreenMenuShow() {
   bool freeDca = uiScreenDcaOnList();
   if (freeDca) uiScreenDcaShrinkList();
   uiScreenDcaReleaseDetail();
-  if (!menuScr) g_ui.menuScreen = buildMenuScreen();
-  uiGroupSet(row, ROW_COUNT, false);
+  if (!menuScr) { buildMenuScreen(); g_ui.menuScreen = menuScr; }
   if (menuFocusIdx >= ROW_COUNT) menuFocusIdx = 0;
-  lv_group_focus_obj(row[menuFocusIdx]);
-  lv_obj_scroll_to_y(list, static_cast<int32_t>(menuFocusIdx) * ROW_PITCH, LV_ANIM_OFF);
-  counterFill(menuFocusIdx);
+  const uint8_t focus = menuFocusIdx;   // filling the group focuses row 0
+  uiGroupSet(row, ROW_COUNT, false);
+  lv_group_focus_obj(row[focus]);
+  lv_obj_update_layout(list);
+  lv_obj_scroll_to_y(list, static_cast<int32_t>(focus) * ROW_PITCH, LV_ANIM_OFF);
   lv_obj_t* cur = lv_screen_active();
   bool freeOta = g_ui.otaScreen && cur == g_ui.otaScreen;
   bool freeConnect = g_ui.connectScreen && cur == g_ui.connectScreen;
@@ -296,26 +202,15 @@ void uiScreenMenuShow() {
 
 void uiScreenMenuShrink() {
   if (!menuScr || !list) return;
-  for (uint8_t i = 0; i < ROW_COUNT; i++) {
-    lv_anim_delete(row[i], nullptr);
-    lv_anim_delete(rowInfo[i], nullptr);
-    rowInfo[i] = nullptr;
-  }
-  lv_obj_delete(list);
-  list = nullptr;
   uiGroupSet(nullptr, 0, false);
+  lv_obj_delete(list);   // rows go with it, and LVGL drops their animations
+  list = nullptr;
+  for (uint8_t i = 0; i < ROW_COUNT; i++) row[i] = nullptr;
 }
 
 void uiScreenMenuFreed() {
-  for (uint8_t i = 0; i < ROW_COUNT; i++) {
-    if (row[i]) lv_anim_delete(row[i], nullptr);
-    if (rowInfo[i]) lv_anim_delete(rowInfo[i], nullptr);
-    row[i] = nullptr;
-    rowInfo[i] = nullptr;
-  }
-  menuScr = nullptr;
-  list = nullptr;
-  counter = nullptr;
+  for (uint8_t i = 0; i < ROW_COUNT; i++) row[i] = nullptr;
+  menuScr = list = about = nullptr;
   g_ui.menuScreen = nullptr;
 }
 
@@ -326,17 +221,16 @@ void uiScreenMenuBack() {
 
 void uiScreenMenuActivate(float nowSec) {
   if (!menuScr) return;
-  lv_obj_t* f = focusedRow();
+  lv_obj_t* f = lv_group_get_focused(g_ui.group);
   if (!f) return;
-  uint8_t idx = static_cast<uint8_t>(
-      reinterpret_cast<intptr_t>(lv_obj_get_user_data(f)));
-  pressPulse(row[idx]);
+  uint8_t idx = indexOf(f);
+  uiPress(row[idx]);
   activate(idx, nowSec);
 }
 
 bool uiScreenMenuFocusAdvance() {
   if (!menuScr) return false;
-  lv_obj_t* f = focusedRow();
+  lv_obj_t* f = lv_group_get_focused(g_ui.group);
   if (!f || f == row[ROW_COUNT - 1]) lv_group_focus_obj(row[0]);
   else lv_group_focus_next(g_ui.group);
   return true;
@@ -344,36 +238,38 @@ bool uiScreenMenuFocusAdvance() {
 
 bool uiScreenMenuFocusPrev() {
   if (!menuScr) return false;
-  lv_obj_t* f = focusedRow();
+  lv_obj_t* f = lv_group_get_focused(g_ui.group);
   if (!f || f == row[0]) lv_group_focus_obj(row[ROW_COUNT - 1]);
   else lv_group_focus_prev(g_ui.group);
   return true;
 }
 
 // Name caches are always written (BLE writes may arrive before the screen
-// is ever built); the builder reads them on first show. When the screen
-// exists and the info word is visible, just refresh it.
+// is ever built); the builder reads them on first show.
 void uiScreenMenuSetAccessory(const char* name) {
   strlcpy(accessoryName, name, sizeof(accessoryName));
-  if (list) infoFill();
+  infoFill();
 }
 
 void uiScreenMenuSetMood(const char* name) {
   strlcpy(moodName, name, sizeof(moodName));
-  if (list) infoFill();
+  infoFill();
 }
 
-void uiScreenMenuSetBackdrop(const char* name) {
-  strlcpy(backdropName, name, sizeof(backdropName));
-  if (list) infoFill();
+// The menu has no backdrop row: a theme from the app recolors the sky.
+void uiScreenMenuSetBackdrop(const char*) {
+  static uint8_t shown = 0;
+  if (g_ui.pet->sceneTheme() == shown) return;
+  shown = g_ui.pet->sceneTheme();
+  uiSceneRedraw();
 }
 
 void uiScreenMenuSetLock(const char* name) {
   strlcpy(lockName, name, sizeof(lockName));
-  if (list) infoFill();
+  infoFill();
 }
 
 void uiScreenMenuSetWifi(const char* name) {
   strlcpy(wifiName, name, sizeof(wifiName));
-  if (list) infoFill();
+  infoFill();
 }

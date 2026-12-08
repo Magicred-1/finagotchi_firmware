@@ -10,9 +10,8 @@
 #include <stdio.h>
 #include "qrcodegen.h"
 
-#define SIZE 144
-#define SCALE 3
-#define QUIET 4
+#define SIZE 140
+#define SCALE 4   // on-screen pixels per module
 #define LIGHT 0xF7DF
 #define DARK 0x094B
 
@@ -24,15 +23,16 @@ static bool write_asset(FILE* out, const char* name, const char* url) {
                             qrcodegen_Mask_AUTO, true)) return false;
 
   int modules = qrcodegen_getSize(qr);
-  int used = (modules + QUIET * 2) * SCALE;
-  int margin = (SIZE - used) / 2;
+  int used = modules * SCALE;
+  int margin = (SIZE - used) / 2;   // quiet zone
+  if (margin < 3 * SCALE) return false;
   uint16_t pixels[SIZE * SIZE];
   for (int i = 0; i < SIZE * SIZE; i++) pixels[i] = LIGHT;
 
   for (int y = 0; y < used; y++) {
     for (int x = 0; x < used; x++) {
-      int qx = x / SCALE - QUIET;
-      int qy = y / SCALE - QUIET;
+      int qx = x / SCALE;
+      int qy = y / SCALE;
       if (qrcodegen_getModule(qr, qx, qy))
         pixels[(margin + y) * SIZE + margin + x] = DARK;
     }

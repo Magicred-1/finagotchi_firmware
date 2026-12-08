@@ -34,14 +34,11 @@ void overlayHide(lv_timer_t*) {
 }
 
 void overlayInit() {
-  overlayBox = lv_obj_create(lv_layer_top());
-  lv_obj_set_size(overlayBox, 188, 64);
-  lv_obj_align(overlayBox, LV_ALIGN_CENTER, 0, 0);
-  uiThemeDialog(overlayBox);
-  lv_obj_set_style_pad_all(overlayBox, 4, 0);
-  overlayLabel = lv_label_create(overlayBox);
-  uiThemeTextBounds(overlayLabel, 172, 52, true);
-  lv_obj_set_style_text_color(overlayLabel, UI_COL_TEXT, 0);
+  overlayBox = uiBox(lv_layer_top(), 188, 76);
+  uiCard(overlayBox);
+  lv_obj_center(overlayBox);
+  overlayLabel = uiLabel(overlayBox, &dm_sans_14, UI_COL_INK);
+  lv_obj_set_width(overlayLabel, 172);
   lv_obj_set_style_text_align(overlayLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_center(overlayLabel);
   lv_obj_set_hidden(overlayBox, true);
@@ -50,52 +47,36 @@ void overlayInit() {
   lv_timer_set_repeat_count(overlayTimer, 1);
   lv_timer_pause(overlayTimer);
 
-  passkeyBox = lv_obj_create(lv_layer_top());
-  lv_obj_set_size(passkeyBox, 160, 100);
-  lv_obj_align(passkeyBox, LV_ALIGN_CENTER, 0, -20);
-  uiThemeDialog(passkeyBox);
-
-  lv_obj_t* cap = lv_label_create(passkeyBox);
-  lv_obj_set_style_text_font(cap, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(cap, UI_COL_EYEBROW, 0);
-  lv_label_set_text(cap, "pairing code");
-  lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 6);
-
-  passkeyNum = lv_label_create(passkeyBox);
-  lv_obj_set_style_text_font(passkeyNum, &lv_font_montserrat_28, 0);
-  lv_obj_set_style_text_color(passkeyNum, UI_COL_TEXT, 0);
-  lv_obj_align(passkeyNum, LV_ALIGN_CENTER, 0, 0);
-
-  lv_obj_t* sub = lv_label_create(passkeyBox);
-  lv_obj_set_style_text_font(sub, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(sub, UI_COL_MUTED, 0);
-  lv_label_set_text(sub, "enter it in the app");
-  lv_obj_align(sub, LV_ALIGN_BOTTOM_MID, 0, -6);
-
+  passkeyBox = uiBox(lv_layer_top(), 188, 108);
+  uiCard(passkeyBox);
+  lv_obj_center(passkeyBox);
+  lv_obj_t* cap = uiLabel(passkeyBox, &dm_sans_14, UI_COL_INK);
+  lv_label_set_text(cap, "Pairing code");
+  lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 12);
+  passkeyNum = uiLabel(passkeyBox, &dm_sans_28, UI_COL_INK);
+  lv_obj_set_style_text_letter_space(passkeyNum, 2, 0);
+  lv_obj_align(passkeyNum, LV_ALIGN_CENTER, 0, 2);
+  lv_obj_t* sub = uiLabel(passkeyBox, &dm_sans_12, UI_COL_INK_MUTED);
+  lv_label_set_text(sub, "Type it on your phone");
+  lv_obj_align(sub, LV_ALIGN_BOTTOM_MID, 0, -12);
   lv_obj_set_hidden(passkeyBox, true);
 
   // Wi-Fi join progress: built hidden, shown around the blocking join in
   // main.cpp (processProvision). The join pumps lv_timer_handler so the
   // spinner actually spins.
-  wifiSetupBox = lv_obj_create(lv_layer_top());
-  lv_obj_set_size(wifiSetupBox, 150, 116);
-  lv_obj_align(wifiSetupBox, LV_ALIGN_CENTER, 0, 0);
-  uiThemeDialog(wifiSetupBox);
-
+  wifiSetupBox = uiBox(lv_layer_top(), 160, 116);
+  uiCard(wifiSetupBox);
+  lv_obj_center(wifiSetupBox);
   lv_obj_t* spin = lv_spinner_create(wifiSetupBox);
-  lv_obj_set_size(spin, 44, 44);
-  lv_obj_align(spin, LV_ALIGN_TOP_MID, 0, 12);
-  lv_obj_set_style_arc_color(spin, UI_COL_PRIMARY, LV_PART_INDICATOR);
-  lv_obj_set_style_arc_color(spin, UI_COL_SURFACE, LV_PART_MAIN);
-  lv_obj_set_style_arc_width(spin, 4, LV_PART_MAIN);
-  lv_obj_set_style_arc_width(spin, 4, LV_PART_INDICATOR);
-
-  lv_obj_t* setupCap = lv_label_create(wifiSetupBox);
-  lv_obj_set_style_text_font(setupCap, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_color(setupCap, UI_COL_MUTED, 0);
-  lv_label_set_text(setupCap, "joining Wi-Fi...");
-  lv_obj_align(setupCap, LV_ALIGN_BOTTOM_MID, 0, -12);
-
+  lv_obj_set_size(spin, 48, 48);
+  lv_obj_align(spin, LV_ALIGN_TOP_MID, 0, 16);
+  lv_obj_set_style_arc_color(spin, UI_COL_INK, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(spin, lv_color_hex(0xDCEAF8), LV_PART_MAIN);
+  lv_obj_set_style_arc_width(spin, 8, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(spin, 8, LV_PART_INDICATOR);
+  lv_obj_t* setupCap = uiLabel(wifiSetupBox, &dm_sans_14, UI_COL_INK);
+  lv_label_set_text(setupCap, "Joining Wi-Fi");
+  lv_obj_align(setupCap, LV_ALIGN_BOTTOM_MID, 0, -16);
   lv_obj_set_hidden(wifiSetupBox, true);
 }
 
@@ -133,11 +114,8 @@ void afkEnter() {
   afkStashMood = g_ui.pet->mood();
   g_ui.pet->setMood(PetMoodId::MOOD_SLEEPY, millis() / 1000.0f);
 
-  afkZzz = lv_label_create(lv_layer_top());
-  lv_obj_set_style_text_font(afkZzz, &lv_font_montserrat_16, 0);
-  lv_obj_set_style_text_color(afkZzz, UI_COL_MUTED, 0);
-  lv_obj_align(afkZzz, LV_ALIGN_CENTER, 24, -64);   // drifting above the pet
-  lv_label_set_text(afkZzz, "");
+  afkZzz = uiLabel(lv_layer_top(), &dm_sans_20, UI_COL_TEXT);
+  lv_obj_align(afkZzz, LV_ALIGN_CENTER, 52, -58);   // drifting above the pet
   afkZzzPhase = 0;
   afkZzzTimer = lv_timer_create(afkZzzTick, 600, nullptr);
   Serial.println("AFK: pet napping");
@@ -164,6 +142,12 @@ void displayWake() {
 } // namespace
 
 void uiGroupSet(lv_obj_t* const* objs, uint8_t n, bool keepFocus) {
+  // Same members already: refilling would only replay the focus animation.
+  if (keepFocus && n == lv_group_get_obj_count(g_ui.group)) {
+    uint8_t same = 0;
+    while (same < n && lv_obj_get_group(objs[same]) == g_ui.group) same++;
+    if (same == n) return;
+  }
   lv_obj_t* prev = keepFocus ? lv_group_get_focused(g_ui.group) : nullptr;
   lv_group_remove_all_objs(g_ui.group);
   bool refocused = false;
@@ -221,7 +205,8 @@ void ui::update() {
 }
 
 void ui::renderPetFrame(float nowSec) {
-  uiScreenPetFrame(nowSec);
+  if (!g_ui.ready) return;
+  uiSceneFrame(nowSec, afkOn);
 }
 
 void ui::setStats(uint32_t streakDays, uint32_t points, uint8_t happiness) {
@@ -307,6 +292,12 @@ void ui::enqueueRewardToast(const char* text) {
   uiScreenPetToast(text, true);   // dca:hit: app amber, the "magic moment"
 }
 
+void ui::celebrateStage(uint8_t subStage) {
+  char text[40];
+  snprintf(text, sizeof(text), "Hello, %s!", uiStageName(subStage));
+  enqueueRewardToast(text);
+}
+
 void ui::setMenuAccessory(const char* name) {
   if (!g_ui.ready) return;
   uiScreenMenuSetAccessory(name);
@@ -359,7 +350,8 @@ void ui::showOverlay(const char* msg, uint32_t ms) {
   if (!g_ui.ready) return;
   lv_label_set_text(overlayLabel, msg);
   lv_obj_set_hidden(overlayBox, false);
-  uiThemePress(overlayBox);
+  lv_obj_move_to_index(overlayBox, -1);
+  uiPopIn(overlayBox);
   lv_timer_set_period(overlayTimer, ms);
   lv_timer_set_repeat_count(overlayTimer, 1);
   lv_timer_resume(overlayTimer);
@@ -390,14 +382,15 @@ void ui::pump() {
 
 void ui::showPasskey(uint32_t passkey) {
   if (!g_ui.ready) return;
-  char num[8];
-  snprintf(num, sizeof(num), "%06lu", static_cast<unsigned long>(passkey));
+  char num[12];   // two groups of three are easier to copy to the phone
+  snprintf(num, sizeof(num), "%03lu %03lu", static_cast<unsigned long>(passkey / 1000 % 1000),
+           static_cast<unsigned long>(passkey % 1000));
   lv_label_set_text(passkeyNum, num);
   // Win the z-order on lv_layer_top(): toasts/overlays created later would
   // otherwise render on top of the pairing panel.
   lv_obj_move_to_index(passkeyBox, -1);
   lv_obj_set_hidden(passkeyBox, false);
-  uiThemeFocusPop(passkeyBox);
+  uiPopIn(passkeyBox);
 }
 
 void ui::hidePasskey() {

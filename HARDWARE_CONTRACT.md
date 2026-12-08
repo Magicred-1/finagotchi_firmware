@@ -77,7 +77,7 @@ the device pauses cloud polling.
 ### 3.1 Pet snapshot
 
 ```
-<stage>:<streak>:<mood>:<item>:<points>:<happy>
+<stage>:<streak>:<mood>:<item>:<points>:<happy>:0:<subStage>
 ```
 
 | Field | Type | Notes |
@@ -88,15 +88,18 @@ the device pauses cloud polling.
 | `item` | uint | 0–6 (0 none, 1 crown, 2 glasses, 3 bowtie, 4 halo, 5 diamond, 6 tshirt) |
 | `points` | uint | integer points balance |
 | `happy` | uint | 0–100 |
+| `0` | uint | the device's own plan count; ignored in writes |
+| `subStage` | uint | 1–12, the app's stage; sets the name and the body |
 
 Sent on every connect. If the full snapshot does not fit the negotiated
 payload (i.e. MTU negotiation failed, 20-byte ATT payload), the app MUST NOT
-truncate it. Instead it writes three commands, in order:
+truncate it. Instead it writes four commands, in order:
 
 ```
 <stage>:<streak>:<mood>:<item>
 points:<p>
 happy:<h>
+substage:<n>
 ```
 
 `points:<p>` and `happy:<h>` are the same key-value commands the app uses for
@@ -104,7 +107,8 @@ incremental stat pushes; the firmware already parses them. A truncated stats
 value is never acceptable.
 
 The device also **notifies this same string** on `0xf1a1` when its own state
-changes; the app reconciles (the app is authoritative while connected).
+changes; the app reconciles (the app is authoritative while connected). The app
+never takes its stage from the device.
 
 ### 3.2 Clock sync
 

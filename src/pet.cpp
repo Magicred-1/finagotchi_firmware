@@ -1,4 +1,5 @@
 #include "pet.h"
+#include "sky.h"
 
 #include <array>
 
@@ -285,35 +286,11 @@ const std::array<ReactKey, 9> KEYS_DANCE = {{{0,1,0},{0.11f,1.06f,-14},{0.22f,0.
                                              {0.44f,0.94f,14},{0.55f,1.06f,-14},{0.66f,0.94f,14},
                                              {0.77f,1.04f,-8},{0.95f,1,0}}};
 
-// ---------------------------------------------------------------------------
-// PetCanvas scene themes — store.ts BACKGROUND_COLORS, verbatim. Each stop
-// is an rgba tint overlaid on the landing-navy scene background #0B2858;
-// stop 1 tints the sky, stop 2 the ground band. Effective RGB565 colors are
-// composited in setSceneTheme().
-// ---------------------------------------------------------------------------
-
-struct SceneThemeDef {
-  const char* name;
-  uint8_t r1, g1, b1;  float a1;   // sky overlay
-  uint8_t r2, g2, b2;  float a2;   // ground overlay
+// The app's background names (store.ts BACKGROUND_COLORS); sky.cpp holds the
+// matching colors in the same order.
+const char* const SCENE_THEMES[FinagotchiPet::kSceneThemeCount] = {
+  "default", "aurora", "sunset", "midnight", "galaxy", "gold",
 };
-
-const SceneThemeDef SCENE_THEMES[FinagotchiPet::kSceneThemeCount] = {
-  { "default",  141,201,246, 0.05f,  141,201,246, 0.10f },
-  { "aurora",   141,201,246, 0.10f,   69,214,205, 0.14f },
-  { "sunset",   243,111,124, 0.10f,  233,184, 70, 0.14f },
-  { "midnight",  10, 20, 34, 0.55f,  141,201,246, 0.12f },
-  { "galaxy",   153, 69,255, 0.18f,  141,201,246, 0.14f },
-  { "gold",     233,184, 70, 0.14f,  248,180, 60, 0.12f },
-};
-
-// rgba overlay composited over the app's landing navy #0B2858.
-void compositeOverNavy(uint8_t or_, uint8_t og, uint8_t ob, float a,
-                       uint8_t& r, uint8_t& g, uint8_t& b) {
-  r = static_cast<uint8_t>(0x0B * (1.0f - a) + or_ * a);
-  g = static_cast<uint8_t>(0x28 * (1.0f - a) + og * a);
-  b = static_cast<uint8_t>(0x58 * (1.0f - a) + ob * a);
-}
 
 } // namespace
 
@@ -331,7 +308,7 @@ void FinagotchiPet::begin(TFT_eSPI* display, float scale) {
   // The sprite competes with the BLE stack, the now-resident Wi-Fi driver
   // (~35 KB — it is never de-initialized, see wifiRejoin), LVGL and the two
   // task stacks. 160x160 (51 KB) is what leaves real headroom on this
-  // budget; the centered canvas just gains a wider navy frame. Step down
+  // budget; the screen draws the rest of the same sky around it. Step down
   // further if even this does not fit.
   int side = 160;
   while (side >= 160 && spr->createSprite(side, side) == nullptr) side -= 40;
@@ -346,21 +323,16 @@ void FinagotchiPet::begin(TFT_eSPI* display, float scale) {
 void FinagotchiPet::setSceneTheme(uint8_t id) {
   if (id >= kSceneThemeCount) id = 0;
   curTheme = id;
-  const SceneThemeDef& t = SCENE_THEMES[id];
-  uint8_t r, g, b;
-  compositeOverNavy(t.r1, t.g1, t.b1, t.a1, r, g, b);
-  if (spr) skyColor = spr->color565(r, g, b);
-  compositeOverNavy(t.r2, t.g2, t.b2, t.a2, groundR, groundG, groundB);
-  if (spr) groundColor = spr->color565(groundR, groundG, groundB);
+  sky::setTheme(id);
 }
 
 const char* FinagotchiPet::sceneThemeName(uint8_t id) {
-  return id < kSceneThemeCount ? SCENE_THEMES[id].name : SCENE_THEMES[0].name;
+  return SCENE_THEMES[id < kSceneThemeCount ? id : 0];
 }
 
 int FinagotchiPet::sceneThemeForName(const char* name) {
   for (uint8_t i = 0; i < kSceneThemeCount; i++)
-    if (strcmp(name, SCENE_THEMES[i].name) == 0) return i;
+    if (strcmp(name, SCENE_THEMES[i]) == 0) return i;
   return -1;
 }
 
@@ -444,6 +416,28 @@ void FinagotchiPet::setItem(PetItem i) {
   curItem = i < PetItem::ITEM_COUNT ? i : PetItem::ITEM_NONE;
 }
 
+void FinagotchiPet::setPreview(PetItem item, PetMoodId mood, float nowSec) {
+  if (mood >= PetMoodId::MOOD_COUNT || item >= PetItem::ITEM_COUNT) return;
+  if (activity != AmbientActivity::NONE) activityStop(nowSec);
+  PetMoodId before = previewOn ? previewMood : curMood;
+  if (mood != before || !previewOn) {
+    previewFrom = before;
+    previewAtT = nowSec;
+  }
+  previewOn = true;
+  previewItem = item;
+  previewMood = mood;
+}
+
+void FinagotchiPet::clearPreview(float nowSec) {
+  if (!previewOn) return;
+  previewOn = false;
+  if (previewMood != curMood) {   // blend back from what was on screen
+    prevMood = previewMood;
+    moodAtT = nowSec;
+  }
+}
+
 void FinagotchiPet::react(PetReaction r, float nowSec) {
   if (r > PetReaction::REACT_DANCE) return;
   if (activity != AmbientActivity::NONE) activityStop(nowSec);
@@ -469,7 +463,7 @@ void FinagotchiPet::setAmbientActivities(bool enabled, float nowSec) {
 }
 
 void FinagotchiPet::updateActivity(float nowSec) {
-  if (!ambientEnabled) return;
+  if (!ambientEnabled || previewOn) return;
   if (activity != AmbientActivity::NONE) {
     if (nowSec - activityAt >= 5.0f) activityStop(nowSec);
     return;
@@ -555,9 +549,9 @@ FinagotchiPet::Pose FinagotchiPet::poseAt(float nowSec) const {
   }
 
   // Expression override (engine.ts posed(): expr replaces gaze/split/eyes).
-  const ExprDef& ea = EXPR[static_cast<size_t>(prevMood)];
-  const ExprDef& eb = EXPR[static_cast<size_t>(curMood)];
-  float me = easeOutQuint(clampf((nowSec - moodAtT) / 0.45f));
+  const ExprDef& ea = EXPR[static_cast<size_t>(previewOn ? previewFrom : prevMood)];
+  const ExprDef& eb = EXPR[static_cast<size_t>(previewOn ? previewMood : curMood)];
+  float me = easeOutQuint(clampf((nowSec - (previewOn ? previewAtT : moodAtT)) / 0.45f));
   p.gazeYaw = lerpf(ea.gazeYaw, eb.gazeYaw, me);
   p.gazePitch = lerpf(ea.gazePitch, eb.gazePitch, me);
   p.gazeRoll = lerpf(ea.gazeRoll, eb.gazeRoll, me);
@@ -583,18 +577,6 @@ void FinagotchiPet::mapPoint(float ux, float uy, float rotC, float rotS,
   float y = uy * R * scale;
   sx = cx + x * rotC - y * rotS;
   sy = cy + x * rotS + y * rotC;
-}
-
-// Fill the body polygon (dx/dy buffers) as a triangle fan from its centroid.
-void FinagotchiPet::fillPoly(uint16_t color) {
-  float mx = 0, my = 0;
-  for (int i = 0; i < NRAD; i++) { mx += dx[i]; my += dy[i]; }
-  int icx = static_cast<int>(mx / NRAD), icy = static_cast<int>(my / NRAD);
-  for (int i = 0; i < NRAD; i++) {
-    int j = (i + 1) % NRAD;
-    spr->fillTriangle(icx, icy, static_cast<int>(dx[i]), static_cast<int>(dy[i]),
-                      static_cast<int>(dx[j]), static_cast<int>(dy[j]), color);
-  }
 }
 
 // Sphere-projected eye (face.ts eyePoses + engine.ts composeFrame matrix),
@@ -626,9 +608,6 @@ void FinagotchiPet::drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
   float lx[20], ly[20];
   int n = capsulePoints(cfg.w * R * scale, cfg.h * R * scale, lx, ly, 20);
 
-  int icx = static_cast<int>(cx + (tx - cx) * rotC - (ty - cy) * rotS);
-  int icy = static_cast<int>(cy + (tx - cx) * rotS + (ty - cy) * rotC);
-
   float exs[20], eys[20];
   for (int i = 0; i < n; i++) {
     float X = ax * lx[i] + cxx * ly[i] + tx;
@@ -636,24 +615,85 @@ void FinagotchiPet::drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
     exs[i] = cx + (X - cx) * rotC - (Y - cy) * rotS;
     eys[i] = cy + (X - cx) * rotS + (Y - cy) * rotC;
   }
-  for (int i = 0; i < n; i++) {
-    int j = (i + 1) % n;
-    spr->fillTriangle(icx, icy, static_cast<int>(exs[i]), static_cast<int>(eys[i]),
-                      static_cast<int>(exs[j]), static_cast<int>(eys[j]), col);
+  fillPolyN(exs, eys, n, col);
+}
+
+// Scanline polygon fill (even-odd) with smooth edges: four sub-rows per pixel
+// row, fractional span ends. Writes straight into the sprite's big-endian
+// framebuffer, so a translucent fill blends with the sky behind it.
+void FinagotchiPet::fillPolyN(const float* xs, const float* ys, int n,
+                              uint16_t color, uint8_t alpha) {
+  constexpr int MAX_W = 160, SUB = 4, MAX_CROSS = 12;
+  const int W = spr->width(), H = spr->height();
+  uint16_t* fb = static_cast<uint16_t*>(spr->getPointer());
+  if (!fb || W > MAX_W) return;
+
+  float top = ys[0], bottom = ys[0];
+  for (int i = 1; i < n; i++) { top = fminf(top, ys[i]); bottom = fmaxf(bottom, ys[i]); }
+  int y0 = static_cast<int>(floorf(top)), y1 = static_cast<int>(floorf(bottom));
+  if (y0 < 0) y0 = 0;
+  if (y1 > H - 1) y1 = H - 1;
+
+  const uint32_t cr = color >> 11, cg = (color >> 5) & 63, cb = color & 31;
+  const uint16_t solid = static_cast<uint16_t>(color << 8 | color >> 8);
+  uint16_t cover[MAX_W + 1];   // 256 = fully inside
+
+  for (int y = y0; y <= y1; y++) {
+    int from = W, to = -1;
+    memset(cover, 0, sizeof(cover));
+    for (int s = 0; s < SUB; s++) {
+      float sy = y + (s + 0.5f) / SUB;
+      float cross[MAX_CROSS];
+      int hits = 0;
+      for (int i = 0, j = n - 1; i < n; j = i++) {
+        if ((ys[i] > sy) == (ys[j] > sy) || hits == MAX_CROSS) continue;
+        float x = xs[i] + (sy - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i]);
+        int k = hits++;
+        while (k > 0 && cross[k - 1] > x) { cross[k] = cross[k - 1]; k--; }
+        cross[k] = x;
+      }
+      for (int k = 0; k + 1 < hits; k += 2) {
+        float a = clampf(cross[k], 0.0f, static_cast<float>(W));
+        float b = clampf(cross[k + 1], 0.0f, static_cast<float>(W));
+        if (b <= a) continue;
+        int ia = static_cast<int>(a), ib = static_cast<int>(b);
+        constexpr float FULL = 256.0f / SUB;
+        if (ia == ib) {
+          cover[ia] += static_cast<uint16_t>((b - a) * FULL);
+        } else {
+          cover[ia] += static_cast<uint16_t>((ia + 1 - a) * FULL);
+          for (int x = ia + 1; x < ib; x++) cover[x] += 256 / SUB;
+          cover[ib] += static_cast<uint16_t>((b - ib) * FULL);
+        }
+        if (ia < from) from = ia;
+        if (ib > to) to = ib;
+      }
+    }
+    if (to > W - 1) to = W - 1;
+    uint16_t* line = fb + y * W;
+    for (int x = from; x <= to; x++) {
+      uint32_t a = cover[x] * (alpha + 1u) >> 8;
+      if (a == 0) continue;
+      if (a >= 252) { line[x] = solid; continue; }
+      uint16_t under = static_cast<uint16_t>(line[x] << 8 | line[x] >> 8);
+      uint32_t r = ((under >> 11) * (256 - a) + cr * a + 128) >> 8;
+      uint32_t g = (((under >> 5) & 63) * (256 - a) + cg * a + 128) >> 8;
+      uint32_t b = ((under & 31) * (256 - a) + cb * a + 128) >> 8;
+      uint16_t v = static_cast<uint16_t>(r << 11 | g << 5 | b);
+      line[x] = static_cast<uint16_t>(v << 8 | v >> 8);
+    }
   }
 }
 
-// Fill an arbitrary polygon as a triangle fan from its centroid.
-void FinagotchiPet::fillPolyN(const float* xs, const float* ys, int n,
-                              uint16_t color) {
-  float mx = 0, my = 0;
-  for (int i = 0; i < n; i++) { mx += xs[i]; my += ys[i]; }
-  int icx = static_cast<int>(mx / n), icy = static_cast<int>(my / n);
-  for (int i = 0; i < n; i++) {
-    int j = (i + 1) % n;
-    spr->fillTriangle(icx, icy, static_cast<int>(xs[i]), static_cast<int>(ys[i]),
-                      static_cast<int>(xs[j]), static_cast<int>(ys[j]), color);
+void FinagotchiPet::fillEllipse(float cx, float cy, float rx, float ry,
+                                uint16_t color, uint8_t alpha) {
+  float xs[24], ys[24];
+  for (int i = 0; i < 24; i++) {
+    float t = static_cast<float>(i) / 24.0f * TWO_PI;
+    xs[i] = cx + rx * cosf(t);
+    ys[i] = cy + ry * sinf(t);
   }
+  fillPolyN(xs, ys, 24, color, alpha);
 }
 
 // ---------------------------------------------------------------------------
@@ -735,7 +775,7 @@ bool FinagotchiPet::anchorFor(const Pose& p, const float eyeX[2],
   const float roll = (gazeRoll + rRotDeg) * DEG_TO_RAD;
   float x, y, s;
 
-  switch (curItem) {
+  switch (shownItem()) {
     case PetItem::ITEM_GLASSES: {   // face anchor
       if (!eyesOk) return false;
       float mx = (eyeX[0] + eyeX[1]) * 0.5f;
@@ -750,7 +790,8 @@ bool FinagotchiPet::anchorFor(const Pose& p, const float eyeX[2],
     case PetItem::ITEM_HALO:        // aboveHead
       contour(0.0f, -1.0f, 1.0f, x, y);
       s = breath * sizeAt(0.0f, -1.0f) * rScale;
-      if (curItem == PetItem::ITEM_HALO) y -= 0.18f * R * s;
+      if (shownItem() == PetItem::ITEM_HALO)   // a jump must not push it off the sprite
+        y = fmaxf(y - 0.18f * R * s, 0.10f * R * s + 1.0f);
       matrix(x, y, roll, s, s, out);
       return true;
     case PetItem::ITEM_BOWTIE:      // chest
@@ -776,7 +817,7 @@ bool FinagotchiPet::anchorFor(const Pose& p, const float eyeX[2],
 // PetAccessory.tsx artwork, drawn around the origin (the anchor point) in
 // units of R and mapped through the anchor matrix.
 void FinagotchiPet::drawItem(const Anchor& an) {
-  float xs[16], ys[16];
+  float xs[34], ys[34];
   auto fillArt = [&](const float* ux, const float* uy, int n, uint16_t color) {
     for (int i = 0; i < n; i++) anchorPoint(an, ux[i], uy[i], xs[i], ys[i]);
     fillPolyN(xs, ys, n, color);
@@ -802,9 +843,8 @@ void FinagotchiPet::drawItem(const Anchor& an) {
   };
 
   const uint16_t gold = spr->color565(0xFB, 0xBF, 0x24);
-  const uint16_t navy = spr->color565(0x0B, 0x28, 0x58);
 
-  switch (curItem) {
+  switch (shownItem()) {
     case PetItem::ITEM_CROWN: {
       // base y=0, notch -0.08R (at ±0.55·w), peak -0.20R, half-width 0.28R;
       // bottom edge is a shallow scoop approximated by its midpoint.
@@ -818,8 +858,7 @@ void FinagotchiPet::drawItem(const Anchor& an) {
       break;
     }
     case PetItem::ITEM_GLASSES: {
-      // rgba(31,41,55,0.82) over the navy scene
-      uint16_t lens = blend565(spr.get(), 0x0B, 0x28, 0x58, 31, 41, 55, 0.82f);
+      uint16_t lens = spr->color565(0x14, 0x24, 0x3C);
       fillEllipseArt(-0.22f, 0.0f, 0.18f, 0.14f, lens);   // lens centers rest
       fillEllipseArt(0.22f, 0.0f, 0.18f, 0.14f, lens);    // at ±0.22R
       strokeArt(-0.04f, 0.0f, 0.04f, 0.0f, lens);         // bridge
@@ -833,10 +872,15 @@ void FinagotchiPet::drawItem(const Anchor& an) {
       break;
     }
     case PetItem::ITEM_HALO: {
-      // ring rx 0.34R / ry 0.07R, stroke 0.04R, gold at 92% over navy
-      uint16_t ring = blend565(spr.get(), 0x0B, 0x28, 0x58, 0xFB, 0xBF, 0x24, 0.92f);
-      fillEllipseArt(0.0f, 0.0f, 0.34f, 0.07f, ring);
-      fillEllipseArt(0.0f, 0.0f, 0.30f, 0.03f, navy);
+      // ring rx 0.34R / ry 0.07R, stroke 0.04R. One outline that runs around
+      // the outside and back around the hole, so the sky shows through.
+      for (int i = 0; i < 34; i++) {
+        bool outer = i < 17;
+        float t = static_cast<float>(outer ? i : 33 - i) / 16.0f * TWO_PI;
+        anchorPoint(an, (outer ? 0.34f : 0.28f) * cosf(t),
+                    (outer ? 0.09f : 0.045f) * sinf(t), xs[i], ys[i]);
+      }
+      fillPolyN(xs, ys, 34, gold);
       break;
     }
     case PetItem::ITEM_DIAMOND: {
@@ -926,7 +970,7 @@ void FinagotchiPet::drawActivity(float nowSec, float cx, float cy) {
   if (activity == AmbientActivity::NONE) return;
   float age = nowSec - activityAt;
   if (activity == AmbientActivity::SLEEP) {
-    spr->setTextColor(spr->color565(0x8D, 0xC9, 0xF6));
+    spr->setTextColor(TFT_WHITE);
     float drift = fmodf(age * 3.0f, 6.0f);
     for (int i = 0; i < 3; i++) {
       int x = static_cast<int>(cx + R * 0.55f + i * 8);
@@ -958,48 +1002,71 @@ void FinagotchiPet::drawBurst(float nowSec, float cx, float cy) {
   float age = nowSec - burstT;
   if (age < 0.0f || age > 0.7f) return;
   float k = age / 0.7f;
-  float fade = 1.0f - k;
-  uint16_t col = spr->color565(static_cast<uint8_t>(0x8B * fade), static_cast<uint8_t>(0x5C * fade),
-                               static_cast<uint8_t>(0xF6 * fade));
+  // Square sparks, like the stars on the website. They shrink instead of
+  // fading, so they look the same over any sky.
+  const uint16_t warm = spr->color565(0xFF, 0xD9, 0x8A);
+  const uint16_t white = spr->color565(0xF6, 0xFA, 0xFF);
   float rise = -14.0f * (R / 75.0f) * k;
-  float rot = 25.0f * k;
-  float dist = R * (0.9f + 0.6f * easeOutCubic(k));
-  int s = static_cast<int>(fmaxf(1.0f, 3.0f * fade * (R / 105.0f)));
-  for (int i = 0; i < 6; i++) {
-    float a = (60.0f * i + rot) * DEG_TO_RAD;
-    int sx = static_cast<int>(cx + cosf(a) * dist);
-    int sy = static_cast<int>(cy + sinf(a) * dist + rise);
-    spr->drawLine(sx - s, sy, sx + s, sy, col);
-    spr->drawLine(sx, sy - s, sx, sy + s, col);
+  float dist = R * (0.5f + 0.45f * easeOutCubic(k));
+  for (int i = 0; i < 10; i++) {
+    float a = (36.0f * i + 25.0f * k) * DEG_TO_RAD;
+    float d = dist * (i & 1 ? 1.0f : 0.82f);
+    int size = static_cast<int>((i & 1 ? 8.0f : 5.0f) * (1.0f - k) + 1.0f);
+    spr->fillRect(static_cast<int>(cx + cosf(a) * d) - size / 2,
+                  static_cast<int>(cy + sinf(a) * d + rise) - size / 2,
+                  size, size, i & 1 ? warm : white);
   }
 }
 
 // ---------------------------------------------------------------------------
 
-// Solid black backdrop keeps the creature and controls readable.
+// The part of the shared sky that lies behind the sprite.
 void FinagotchiPet::drawBackdrop() {
-  spr->fillSprite(TFT_BLACK);
+  const int W = spr->width(), H = spr->height();
+  uint16_t* fb = static_cast<uint16_t*>(spr->getPointer());
+  const uint16_t* tile = sky::tile();
+  for (int y = 0; y < H; y++) {
+    const uint16_t* src = tile + ((y + originY) % sky::SIZE) * sky::TILE_W;
+    uint16_t* line = fb + y * W;
+    for (int x = 0; x < W; x++) line[x] = src[(x + originX) & (sky::TILE_W - 1)];
+  }
+  sky::eachRect(sky::Scene::STAGE, [](void* ctx, const sky::Rect& r) {
+    FinagotchiPet* p = static_cast<FinagotchiPet*>(ctx);
+    p->spr->fillRect(r.x - p->originX, r.y - p->originY, r.w, r.h,
+                     p->spr->color565(r.rgb >> 16, r.rgb >> 8, r.rgb));
+  }, this);
 }
 
-// PetCanvas groundShadow: a dark ellipse (#02060C) under the creature.
-// Mirrors the idle float exactly like the app (scaleX 1 - lift*0.12,
-// opacity base - lift*0.15 — the shadow tightens and fades as the pet
-// lifts), and squashes/fades with the reaction scale: a jump (rScale up
-// to 1.28) reads as airborne, a dance wobbles it. Blended over the live
-// ground color so it sits naturally in every theme.
+// PetCanvas groundShadow on the cloud floor. Mirrors the idle float like the
+// app (it tightens and fades as the pet lifts) and shrinks with the reaction
+// scale, so a jump reads as airborne.
 void FinagotchiPet::drawShadow(float nowSec, float cx, float rScale) {
   float lift = sinf(fmodf(nowSec, 4.0f) / 4.0f * TWO_PI * 0.45f);   // = idle float phase
   float react = clampf(2.0f - rScale, 0.6f, 1.0f);
-  float rx = R * 0.6f * (1.0f - lift * 0.12f) * react;
-  float ry = fmaxf(2.0f, R * 0.09f * react);
-  float alpha = clampf((0.55f - lift * 0.15f) * react, 0.15f, 0.75f);
-  int sy = static_cast<int>(spr->height() * 0.44f + R * 0.62f);
-  uint16_t col = spr->color565(
-      static_cast<uint8_t>(groundR * (1.0f - alpha) + 0x02 * alpha),
-      static_cast<uint8_t>(groundG * (1.0f - alpha) + 0x06 * alpha),
-      static_cast<uint8_t>(groundB * (1.0f - alpha) + 0x0C * alpha));
-  spr->fillEllipse(static_cast<int16_t>(cx), static_cast<int16_t>(sy),
-                   static_cast<int32_t>(rx), static_cast<int32_t>(ry), col);
+  float alpha = clampf((0.30f - lift * 0.08f) * react, 0.08f, 0.4f);
+  fillEllipse(cx, sky::STAGE_FLOOR - originY - 1.0f, R * 0.46f * (1.0f - lift * 0.12f) * react,
+              R * 0.055f * react, spr->color565(0x26, 0x68, 0xB8),
+              static_cast<uint8_t>(alpha * 255.0f));
+}
+
+// A soap-bubble highlight near the top left of the body. It follows the
+// outline, so it sits right on every stage and through morphs and jumps.
+void FinagotchiPet::drawShine(const Pose& p, float rotC, float rotS, float scale,
+                              float cx, float cy) {
+  const uint16_t white = spr->color565(0xFF, 0xFF, 0xFF);
+  float xs[14], ys[14];
+  for (int i = 0; i < 14; i++) {   // an arc that tapers at both ends
+    bool outer = i < 7;
+    int k = outer ? i : 13 - i;
+    float theta = (208.0f + k * 7.0f) * DEG_TO_RAD;
+    float taper = sinf(static_cast<float>(k) / 6.0f * static_cast<float>(PI));
+    float r = radiusAt(p.radii, theta) * (outer ? 0.86f : 0.86f - 0.11f * taper);
+    mapPoint(cosf(theta) * r, sinf(theta) * r, rotC, rotS, scale, cx, cy, xs[i], ys[i]);
+  }
+  fillPolyN(xs, ys, 14, white, 120);
+  float theta = 262.0f * DEG_TO_RAD, r = radiusAt(p.radii, theta) * 0.81f, x, y;
+  mapPoint(cosf(theta) * r, sinf(theta) * r, rotC, rotS, scale, cx, cy, x, y);
+  fillEllipse(x, y, R * 0.028f * scale, R * 0.028f * scale, white, 120);
 }
 
 // ---------------------------------------------------------------------------
@@ -1062,33 +1129,30 @@ void FinagotchiPet::render(float nowSec) {
   // idle float (PetCanvas worklet): 4 s loop, ±4 px at R=75
   float idleY = sinf(fmodf(nowSec, 4.0f) / 4.0f * TWO_PI * 0.45f) * -4.0f * (R / 75.0f);
 
-  // Pet sits slightly above center to leave room for the bottom stats bar.
+  // Pet floats just above the cloud floor.
   float cx = spr->width() * 0.5f + (pose.offX + driftX) * R;
-  float cy = spr->height() * 0.44f + (pose.offY + driftY) * R + idleY;
+  float cy = spr->height() * 0.485f + (pose.offY + driftY) * R + idleY;
   float rotC = cosf(rRot * DEG_TO_RAD), rotS = sinf(rRot * DEG_TO_RAD);
 
   uint16_t bodyColor = spr->color565(static_cast<uint8_t>(pose.fr), static_cast<uint8_t>(pose.fg), static_cast<uint8_t>(pose.fb));
 
-  // Scene: sky/ground backdrop, then the ground shadow under the creature
+  // Scene: the shared sky, then the shadow on the cloud under the creature
   // (the glow and body draw over both).
   drawBackdrop();
   drawShadow(nowSec, cx, rScale);
 
-  if (pose.hasGlow) {
-    // PetBody glow: same path x1.15 behind the body at 22% opacity,
-    // blended over the scene background.
-    uint16_t glowDim = spr->color565(
-        static_cast<uint8_t>(pose.gr * 0.22f + 0x0B * 0.78f),
-        static_cast<uint8_t>(pose.gg * 0.22f + 0x28 * 0.78f),
-        static_cast<uint8_t>(pose.gb * 0.22f + 0x58 * 0.78f));
-    for (int i = 0; i < NRAD; i++) {
-      float theta = static_cast<float>(i) * (TWO_PI / static_cast<float>(NRAD));
-      float r = pose.radii[i];
-      mapPoint(cosf(theta) * r, sinf(theta) * r * breath,
-               rotC, rotS, rScale * 1.15f, cx, cy, dx[i], dy[i]);
-    }
-    fillPoly(glowDim);
+  // Soft rim behind the body (PetBody glow). It's mostly white here: a blue or
+  // purple pet needs a light edge to stand out from a blue sky.
+  for (int i = 0; i < NRAD; i++) {
+    float theta = static_cast<float>(i) * (TWO_PI / static_cast<float>(NRAD));
+    float r = pose.radii[i] + 0.055f;
+    mapPoint(cosf(theta) * r, sinf(theta) * r * breath,
+             rotC, rotS, rScale, cx, cy, dx[i], dy[i]);
   }
+  float tint = pose.hasGlow ? 0.3f : 0.0f;
+  fillPolyN(dx, dy, NRAD, spr->color565(static_cast<uint8_t>(lerpf(0xE6, pose.gr, tint)),
+                                        static_cast<uint8_t>(lerpf(0xF1, pose.gg, tint)),
+                                        static_cast<uint8_t>(lerpf(0xFF, pose.gb, tint))), 120);
 
   for (int i = 0; i < NRAD; i++) {
     float theta = static_cast<float>(i) * (TWO_PI / static_cast<float>(NRAD));
@@ -1096,11 +1160,12 @@ void FinagotchiPet::render(float nowSec) {
     mapPoint(cosf(theta) * r, sinf(theta) * r * breath,
              rotC, rotS, rScale, cx, cy, dx[i], dy[i]);
   }
-  fillPoly(bodyColor);
+  fillPolyN(dx, dy, NRAD, bodyColor);
+  drawShine(pose, rotC, rotS, rScale, cx, cy);
 
   // Fitted tee wraps the live body contour; drawn before the eyes.
   // Z-order: body -> shirt -> collar -> eyes -> anchored accessory.
-  if (curItem == PetItem::ITEM_TSHIRT) drawShirt(cx, cy);
+  if (shownItem() == PetItem::ITEM_TSHIRT) drawShirt(cx, cy);
 
   float eyeX[2] = {0.0f, 0.0f}, eyeY[2] = {0.0f, 0.0f};
   bool eyesOk = false;
@@ -1119,7 +1184,7 @@ void FinagotchiPet::render(float nowSec) {
     }
   }
 
-  if (curItem != PetItem::ITEM_NONE) {
+  if (shownItem() != PetItem::ITEM_NONE) {
     Anchor an;
     if (anchorFor(pose, eyeX, eyeY, eyesOk, gazeRoll, breath,
                   rotC, rotS, rRot, rScale, cx, cy, an)) {

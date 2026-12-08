@@ -1,7 +1,7 @@
 /*
   ui_internal.h — shared state + cross-module hooks for the src/ui/ layer.
   Not part of the public bridge (that is ui.h); only the ui/*.cpp modules
-  include this. Colors/radii/spacing come from theme.h (app design tokens).
+  include this. The look (colors, bubbles, scenes) comes from theme.h.
 */
 
 #pragma once
@@ -67,7 +67,6 @@ void uiInputUpdate();   // poll buttons; called from ui::update()
 
 // screen_pet.cpp
 lv_obj_t* uiScreenPetCreate();
-void uiScreenPetFrame(float nowSec);     // pet.render + canvas invalidate
 void uiScreenPetSyncWait(bool on);
 void uiScreenPetSetStats(uint32_t streakDays, uint32_t points, uint8_t happiness);
 void uiScreenPetSetSubStage(uint8_t subStage);
@@ -111,7 +110,9 @@ void uiScreenCreateActivate(float nowSec); // long: confirm drum / CREATE
 void uiScreenCreateSetTickers(const char* const* tickers, uint8_t n);
 
 // screen_dca.cpp shared helper: token logo descriptor (nullptr = unknown).
+constexpr int32_t UI_TOKEN_LOGO = 36;
 const lv_image_dsc_t* uiTokenLogoDsc(const char* ticker);
+lv_obj_t* uiTokenLogo(lv_obj_t* parent);   // round image for those
 
 // screen_menu.cpp (launcher app list) — lazy build + free, same pattern
 void uiScreenMenuShow();                 // restores the previous row

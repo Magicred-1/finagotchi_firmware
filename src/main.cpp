@@ -55,7 +55,7 @@
 #include <Preferences.h>
 #include <array>
 #include "config.h"
-#include "logo.h"
+#include "boot_screen.h"
 #include "api_root_ca.h"
 #include "price_root_ca.h"
 #include "version.h"
@@ -135,6 +135,10 @@ void actionShippingSleep();
 
 const char* STAGE_NAMES[kPetStateCount] = { "egg", "coinling", "hodler", "whale" };
 uint8_t  subStage = 1;
+// True once an app or the server has set the stage (saved as "sub" in NVS).
+// From then on this is somebody's pet: it keeps its stage across reboots and
+// the shop demo never runs again.
+bool     petOwned = false;
 uint32_t streak = 0;
 uint8_t  mood = static_cast<uint8_t>(PetMoodId::MOOD_CALM);
 uint8_t  item = static_cast<uint8_t>(PetItem::ITEM_NONE);
@@ -366,16 +370,42 @@ PetState petStateForStage(int n) {
   return numMap[static_cast<size_t>(n - 1)];
 }
 
+// Sets the 1-12 stage and the body that goes with it, and saves it. Only a
+// change is written, so repeated syncs cost no flash wear.
+void setGrowth(int n, float nowSec) {
+  uint8_t next = static_cast<uint8_t>(n < 1 ? 1 : (n > 12 ? 12 : n));
+  bool grew = petOwned && next > subStage;
+  bool save = !petOwned || next != subStage;
+  subStage = next;
+  petOwned = true;
+  pet.setState(petStateForStage(next), nowSec);
+  ui::setSubStage(next);
+  if (grew) ui::celebrateStage(next);
+  if (save) {
+    prefs.begin("fina", false);
+    prefs.putUChar("sub", next);
+    prefs.end();
+  }
+}
+
+// The first of the 12 stages that wears this body, for writers that only name
+// the body. A stage that already matches is kept.
+uint8_t stageForBody(PetState body) {
+  if (petStateForStage(subStage) == body) return subStage;
+  switch (body) {
+    case PetState::PET_COINLING: return 2;
+    case PetState::PET_HODLER:   return 8;
+    case PetState::PET_WHALE:    return 10;
+    default:                     return 1;
+  }
+}
+
 // Shared snapshot apply for the BLE full-state write and the cloud state
 // sync: sets stage/sub-stage/stats, persists the stats in NVS, pushes the
-// notify. `sub` <= 0 keeps the current sub-stage.
+// notify. `sub` <= 0 derives the stage from the body.
 void applySnapshot(PetState state, int sub, uint32_t s, uint8_t m, uint32_t p, uint8_t h) {
   float nowSec = millis() / 1000.0f;
-  pet.setState(state, nowSec);
-  if (sub >= 1) {
-    subStage = static_cast<uint8_t>(sub > 12 ? 12 : sub);
-    ui::setSubStage(subStage);
-  }
+  setGrowth(sub >= 1 ? sub : stageForBody(state), nowSec);
   streak = s;
   points = p;
   happiness = h > 100 ? 100 : h;
@@ -397,7 +427,7 @@ void handleCommand(const char* cmd) {
     const char* name = cmd + 6;
     for (size_t i = 0; i < kPetStateCount; i++) {
       if (strcmp(name, STAGE_NAMES[i]) == 0) {
-        pet.setState(static_cast<PetState>(i), nowSec);
+        setGrowth(stageForBody(static_cast<PetState>(i)), nowSec);
         blePushState(pet.state());
         return;
       }
@@ -406,18 +436,14 @@ void handleCommand(const char* cmd) {
     char* end = nullptr;
     long n = strtol(name, &end, 10);
     if (end != name && *end == 0 && n >= 1 && n <= 12) {
-      subStage = static_cast<uint8_t>(n);
-      ui::setSubStage(subStage);
-      pet.setState(petStateForStage(static_cast<int>(n)), nowSec);
+      setGrowth(static_cast<int>(n), nowSec);
       blePushState(pet.state());
       return;
     }
     Serial.printf("BLE: unknown stage '%s'\n", name);
   }
   else if (strncmp(cmd, "substage:", 9) == 0) {
-    int v = atoi(cmd + 9);
-    subStage = static_cast<uint8_t>(v < 1 ? 1 : (v > 12 ? 12 : v));
-    ui::setSubStage(subStage);
+    setGrowth(atoi(cmd + 9), nowSec);
     blePushState(pet.state());
   }
   else if (strncmp(cmd, "name:", 5) == 0) {
@@ -1125,7 +1151,7 @@ class SrvCallbacks : public BLEServerCallbacks {
     linkUiPending = true;     // loop: spinner, status, clearLook
     dcaNudgePending = true;   // overdue nudge may apply again offline
     applyBleAdvertisingState();  // connectable only during the pairing window
-    Serial.println("App disconnected (demo resumed).");
+    Serial.println("App disconnected.");
   }
 };
 
@@ -1835,6 +1861,9 @@ void loadStats() {
   points = prefs.getUInt("points", 0);
   happiness = prefs.getUChar("happy", 50);
   serverLinked = prefs.getUChar("srvlink", 0) != 0;
+  uint8_t sub = prefs.getUChar("sub", 0);
+  petOwned = sub >= 1 && sub <= 12;
+  if (petOwned) subStage = sub;
   pinSet = prefs.getBool("pinset", false);
   pinCode = prefs.getUShort("pin", 0);
   pinFails = prefs.getUChar("pinfail", 0);
@@ -2298,6 +2327,7 @@ int syncStateFromServer() {
   CloudState cs;
   cs.stage   = static_cast<int>(jsonNumber(body, "\"stage\":"));
   cs.sub     = static_cast<int>(jsonNumber(body, "\"sub\":"));
+  if (cs.sub < 1 || cs.sub > 12) cs.sub = cs.stage;   // the API sends only "stage"
   cs.streak  = static_cast<uint32_t>(jsonNumber(body, "\"streak\":"));
   cs.points  = static_cast<uint32_t>(jsonNumber(body, "\"points\":"));
   cs.happy   = static_cast<uint8_t>(jsonNumber(body, "\"happy\":"));
@@ -2653,43 +2683,8 @@ void actionShippingSleep() {
   esp_deep_sleep_start();
 }
 
-void showSplash(uint32_t durationMs) {
-  const uint16_t navy = tft.color565(0x0B, 0x28, 0x58);
-  const uint16_t text = tft.color565(0xF6, 0xFA, 0xFF);
-  const uint16_t accent = tft.color565(0x8D, 0xC9, 0xF6);
-  tft.fillScreen(navy);
-
-  // The logo array holds native RGB565; swapBytes puts the bytes in SPI
-  // wire order for the push (the panel wants the high byte first).
-  int16_t x = (tft.width() - FINAGOTCHI_LOGO_WIDTH) / 2;
-  int16_t y = (tft.height() - FINAGOTCHI_LOGO_HEIGHT) / 2 - 24;
-  tft.setSwapBytes(true);
-  tft.pushImage(x, y, FINAGOTCHI_LOGO_WIDTH, FINAGOTCHI_LOGO_HEIGHT, finagotchi_logo);
-  tft.setSwapBytes(false);
-
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextFont(4);
-  tft.setTextSize(1);
-  tft.setTextColor(text, navy);
-  const char* wordmark = "finagotchi.";
-  const int16_t wordY = tft.height() - 66;
-  const int16_t centerX = tft.width() / 2;
-  tft.drawString(wordmark, centerX, wordY);
-  const int16_t wordWidth = tft.textWidth(wordmark);
-  const int16_t dotWidth = tft.textWidth(".");
-  tft.setTextColor(accent, navy);
-  tft.drawString(".", centerX + (wordWidth - dotWidth) / 2, wordY);
-
-  delay(durationMs);
-}
-
 void showBootStatus(const char* msg) {
-  const uint16_t navy = tft.color565(0x0B, 0x28, 0x58);
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextFont(1);
-  tft.setTextColor(tft.color565(0xE0, 0xEB, 0xF8), navy);
-  tft.setTextSize(1);
-  tft.drawString(msg, tft.width() / 2, tft.height() - 16);
+  bootscreen::status(tft, msg);
 }
 
 // --- OTA rollback (Tier 2, OTA.md §5) ----------------------------------------
@@ -2793,7 +2788,7 @@ void setup() {
   if (!kNoRadioDemo && ota::pending()) ota::run(tft);
   otaSelfTestBegin();
 
-  showSplash(1500);
+  bootscreen::splash(tft, 1500);
 
 #if SHOW_RESET_REASON
   tft.fillScreen(TFT_GREEN);
@@ -2856,7 +2851,7 @@ void setup() {
   updateStreakFromTime();    // may bump streak if a new day started
 
   pet.begin(&tft, 88.0f);    // smaller pet, room for the stats bar
-  pet.setState(PetState::PET_EGG, millis() / 1000.0f);
+  pet.setState(petStateForStage(subStage), millis() / 1000.0f);
 #if SHOW_RESET_REASON
   tft.fillScreen(TFT_WHITE);
   showBootStatus("UI begin");
@@ -3133,13 +3128,14 @@ void loop() {
     }
   }
 
-  // Demo auto-evolve runs only while no app is connected and no server is
-  // linked (once linked, the server owns the stage).
-  if (!appConnected && !serverLinked && nowMs - lastEvolve >= EVOLVE_MS) {
+  // Shop demo: only on a device nobody has paired yet.
+  if (!appConnected && !serverLinked && !petOwned && nowMs - lastEvolve >= EVOLVE_MS) {
     lastEvolve = nowMs;
     if (!pet.evolve(nowSec)) {
       pet.setState(PetState::PET_EGG, nowSec);   // loop demo
     }
+    subStage = stageForBody(pet.state());        // name and dots follow the body
+    ui::setSubStage(subStage);
     blePushState(pet.state());
   }
 

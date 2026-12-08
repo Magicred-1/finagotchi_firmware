@@ -50,14 +50,17 @@ void digitsReset() {
   pos = 0;
 }
 
-void digitsDraw() {
+// The digit being set is a white bubble; during a lockout all of them dim.
+void digitsDraw(bool waiting = false) {
   for (uint8_t i = 0; i < 4; i++) {
     char c[2] = { static_cast<char>('0' + digits[i]), 0 };
     lv_label_set_text(digit[i], c);
-    bool cur = (i == pos);
-    lv_obj_set_style_border_color(digit[i], cur ? UI_COL_PRIMARY : UI_COL_BORDER, 0);
-    lv_obj_set_style_border_opa(digit[i], cur ? LV_OPA_COVER : LV_OPA_30, 0);
-    lv_obj_set_style_text_color(digit[i], cur ? UI_COL_TEXT : UI_COL_MUTED, 0);
+    bool cur = i == pos && !waiting;
+    lv_obj_set_style_bg_color(digit[i], cur ? UI_COL_CLOUD : UI_COL_BG, 0);
+    lv_obj_set_style_bg_opa(digit[i], cur ? LV_OPA_COVER : LV_OPA_50, 0);
+    lv_obj_set_style_text_color(digit[i], cur ? UI_COL_INK : UI_COL_TEXT, 0);
+    // Digits not reached yet are faint, the ones already set are solid.
+    lv_obj_set_style_text_opa(digit[i], !waiting && i <= pos ? LV_OPA_COVER : LV_OPA_40, 0);
   }
 }
 
@@ -79,23 +82,23 @@ void waitRefresh(lv_timer_t* = nullptr) {
   if (!waitLabel) return;
   uint32_t ms = lockoutMs();
   if (ms == 0) {
+    if (!lv_obj_is_hidden(waitLabel)) digitsDraw();
     lv_obj_set_hidden(waitLabel, true);
-    for (uint8_t i = 0; i < 4; i++) lv_obj_set_style_opa(digit[i], LV_OPA_COVER, 0);
     return;
   }
   char buf[28];
   uint32_t s = (ms + 999) / 1000;
-  if (s >= 60) snprintf(buf, sizeof(buf), "try again in %lum %02lus",
+  if (s >= 60) snprintf(buf, sizeof(buf), "Try again in %lum %02lus",
                         static_cast<unsigned long>(s / 60), static_cast<unsigned long>(s % 60));
-  else snprintf(buf, sizeof(buf), "try again in %lus", static_cast<unsigned long>(s));
+  else snprintf(buf, sizeof(buf), "Try again in %lus", static_cast<unsigned long>(s));
   lv_label_set_text(waitLabel, buf);
   lv_obj_set_hidden(waitLabel, false);
-  for (uint8_t i = 0; i < 4; i++) lv_obj_set_style_opa(digit[i], LV_OPA_40, 0);
+  digitsDraw(true);
 }
 
 void wrongCode() {
   uiScreenPetToast("wrong code", false);
-  showMode(mode, mode == MODE_REMOVE ? "remove code" : "enter code");
+  showMode(mode, mode == MODE_REMOVE ? "Remove code" : "Enter code");
   waitRefresh();
 }
 
@@ -114,7 +117,7 @@ void complete() {
       break;
     case MODE_SET_NEW:
       stashed = pin;
-      showMode(MODE_SET_CONFIRM, "confirm code");
+      showMode(MODE_SET_CONFIRM, "Once more");
       break;
     case MODE_SET_CONFIRM:
       if (pin == stashed) {
@@ -122,8 +125,8 @@ void complete() {
         uiScreenPetToast("code set", false);
         uiScreenPetShow();
       } else {
-        uiScreenPetToast("no match", false);
-        showMode(MODE_SET_NEW, "set code");
+        uiScreenPetToast("codes don't match", false);
+        showMode(MODE_SET_NEW, "Choose a code");
       }
       break;
     default:   // MODE_REMOVE
@@ -140,35 +143,27 @@ void complete() {
 
 lv_obj_t* buildLockScreen() {
   lockScr = lv_obj_create(nullptr);
-  uiThemeScreen(lockScr);
+  uiScene(lockScr, sky::Scene::LIST);
 
-  lv_obj_t* glyph = uiThemeLabel(lockScr, &lv_font_montserrat_20, UI_COL_PRIMARY);
-  lv_label_set_text(glyph, LV_SYMBOL_EYE_CLOSE);
-  lv_obj_align(glyph, LV_ALIGN_CENTER, 0, -86);
-
-  titleLabel = uiThemeLabel(lockScr, &lv_font_montserrat_16, UI_COL_TEXT);
-  lv_obj_align(titleLabel, LV_ALIGN_CENTER, 0, -56);
+  lv_obj_align(uiIcon(lockScr, &icon_lock), LV_ALIGN_TOP_MID, 0, 22);
+  titleLabel = uiLabel(lockScr, &dm_sans_20, UI_COL_TEXT);
+  lv_obj_align(titleLabel, LV_ALIGN_TOP_MID, 0, 50);
 
   for (uint8_t i = 0; i < 4; i++) {
-    digit[i] = uiThemeLabel(lockScr, &lv_font_montserrat_28, UI_COL_TEXT);
-    lv_obj_set_size(digit[i], 40, 52);
-    lv_obj_align(digit[i], LV_ALIGN_CENTER, -66 + i * 44, 0);
+    digit[i] = uiLabel(lockScr, &dm_sans_28, UI_COL_TEXT);
+    lv_obj_set_size(digit[i], 48, 60);
+    lv_obj_align(digit[i], LV_ALIGN_CENTER, -78 + i * 52, 4);
     lv_obj_set_style_text_align(digit[i], LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_pad_top(digit[i], 8, 0);
-    lv_obj_set_style_radius(digit[i], UI_RADIUS_SMALL, 0);
-    lv_obj_set_style_bg_color(digit[i], UI_COL_SURFACE, 0);
-    lv_obj_set_style_bg_opa(digit[i], LV_OPA_40, 0);
-    lv_obj_set_style_border_width(digit[i], 2, 0);
+    lv_obj_set_style_pad_top(digit[i], (60 - lv_font_get_line_height(&dm_sans_28)) / 2, 0);
+    lv_obj_set_style_radius(digit[i], 24, 0);
   }
 
-  waitLabel = uiThemeLabel(lockScr, &lv_font_montserrat_12, UI_COL_WARNING);
-  uiThemeTextBounds(waitLabel, 180, 16);
-  lv_obj_set_style_text_align(waitLabel, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(waitLabel, LV_ALIGN_CENTER, 0, 46);
+  waitLabel = uiLabelBox(lockScr, &dm_sans_14, UI_COL_REWARD, 190);
+  lv_obj_align(waitLabel, LV_ALIGN_CENTER, 0, 52);
   lv_obj_set_hidden(waitLabel, true);
   waitTimer = lv_timer_create(waitRefresh, 1000, nullptr);
 
-  uiThemeControlHint(lockScr, "next");
+  uiSceneHint(lockScr, "set digit", "cancel");
 
   return lockScr;
 }
@@ -177,14 +172,13 @@ lv_obj_t* buildLockScreen() {
 
 void uiScreenLockShow(int m) {
   if (!lockScr) g_ui.lockScreen = buildLockScreen();   // lazy build
-  const char* title = m == 1 ? "set code" : m == 3 ? "remove code" : "enter code";
+  const char* title = m == 1 ? "Choose a code" : m == 3 ? "Remove code" : "Enter code";
   showMode(static_cast<uint8_t>(m == 1 || m == 3 || m == 0 ? m : 0), title);
   waitRefresh();
   lv_screen_load_anim(lockScr, LV_SCR_LOAD_ANIM_MOVE_LEFT, 160, 0, false);
 }
 
 void uiScreenLockFreed() {
-  for (uint8_t i = 0; i < 4; i++) lv_anim_delete(digit[i], nullptr);
   if (waitTimer) { lv_timer_delete(waitTimer); waitTimer = nullptr; }
   waitLabel = nullptr;
   lockScr = nullptr;
@@ -199,7 +193,7 @@ void uiScreenLockNext() {
   if (!lockScr || lockoutMs() > 0) return;
   digits[pos] = (digits[pos] + 1) % 10;
   digitsDraw();
-  uiThemeNudge(digit[pos], -5);
+  uiNudge(digit[pos], -5);
 }
 
 // Crown CCW (PCB v1): step the current digit down, wrapping 0 -> 9.
@@ -207,16 +201,16 @@ void uiScreenLockPrev() {
   if (!lockScr || lockoutMs() > 0) return;
   digits[pos] = (digits[pos] + 9) % 10;
   digitsDraw();
-  uiThemeNudge(digit[pos], 5);
+  uiNudge(digit[pos], 5);
 }
 
 void uiScreenLockConfirm() {
   if (!lockScr) return;
-  if (lockoutMs() > 0) { waitRefresh(); uiThemeNudge(waitLabel, -3); return; }
+  if (lockoutMs() > 0) { waitRefresh(); uiNudge(waitLabel, -3); return; }
   uint8_t confirmed = pos;
   if (++pos >= 4) complete();
   else {
     digitsDraw();
-    uiThemeFocusPop(digit[confirmed]);
+    uiNudge(digit[confirmed], -4);
   }
 }

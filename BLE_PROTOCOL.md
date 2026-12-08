@@ -285,7 +285,7 @@ truncated away.
 |---|---|
 | `stage:egg` / `coinling` / `hodler` / `whale` | Morph to stage (easeOutQuint) |
 | `stage:<1-12>` | Numeric stage; maps to base shape (1 egg, 2-7 coinling, 8-9 hodler, 10-12 whale) |
-| `substage:<1-12>` | Set the visible 12-stage name badge without changing the base shape |
+| `substage:<1-12>` | Same as `stage:<1-12>`: sets the stage name and the matching base shape |
 | `name:<1-24 chars>` | Set the pet name shown on the pet screen while the app is connected. Sent with every full sync and after renames; not persisted. Control characters and semicolons are replaced with spaces by the app. Long names need a negotiated payload large enough to hold the command |
 | `mood:<0-5>` | Blend to emotion (0.45 s ease) |
 | `item:<0-5>` | Equip collectible (instant) |
@@ -349,10 +349,10 @@ Activating **+ New plan** opens three paged drums — Token, Amount
 (0.01 / 0.05 / 0.1 / 0.25 SOL), Frequency (daily / weekly / monthly) — then
 a summary. Next/rotation changes the option, confirm advances, and back
 returns to the previous drum with its selected option still focused.
-Confirm on **CREATE →** sends `dca:new:`. Browsing and composing work fully
+Confirm on **Create plan** sends `dca:new:`. Browsing and composing work fully
 standalone; only the final send needs the app.
 
-The **menu screen** is one scrollable list of eleven rows: **Feed pet**
+The **menu screen** is one scrollable list of eleven rows: **Feed**
 (`feed:req`), **Play**, **Nearby**, **Portfolio**, **Clothes**, **Mood**,
 **Units**, **Wi-Fi** (pairing + Android/iOS app-download QR prompt), **Update**,
 **Code lock**, and **Ship mode**. Each row keeps its name and current state in
@@ -427,7 +427,7 @@ Authorization: Bearer <deviceToken>
   rejoins with the stored credentials and retries next cycle.
 - On HTTP 200 the fields are applied through the same code path as a BLE
   snapshot write (`stage` 1–12 maps to the base shapes per the table above,
-  `sub` sets the 12-stage badge directly, `mood` is one of the mood names).
+  `sub` is optional and defaults to `stage`, `mood` is one of the mood names).
   Identical polls are skipped — no NVS writes when nothing changed. `item`
   is not part of the cloud snapshot and stays device-owned.
 - On HTTP 401 the token is assumed bad: after **5 consecutive 401s** syncing
@@ -435,8 +435,7 @@ Authorization: Bearer <deviceToken>
 - The first successful apply sets the persisted `serverLinked` flag
   (`fina`/`srvlink` in NVS). While linked, the demo auto-evolve and the
   local day-based streak tick stay off — the server owns stage/streak.
-  Devices without a token (or that never synced) keep the demo behavior
-  exactly as before.
+  Only a device that has never been paired runs the demo.
 
 ### Gain toasts
 
@@ -461,9 +460,9 @@ authoritative); it resumes on disconnect for offline mode.
 ## Waiting-for-sync scene
 
 During the connectable pairing window with no app connected, the pet blends to
-the `waiting` mood (0.45 s, like any `mood:` write) and a spinner with a
-"waiting for connection" caption plays at the top of the screen (LVGL).
-On connect or pairing-window expiry the spinner disappears and the pet blends
+the `waiting` mood (0.45 s, like any `mood:` write) and the growth
+dots along the top edge turn into a running light, with "Open the app to pair"
+on the bottom line. On connect or pairing-window expiry both stop and the pet blends
 back to its previous mood; on disconnect during an active window the scene
 returns.
 
@@ -486,7 +485,9 @@ returns.
 
 While an app is connected, the on-device demo auto-evolve and the day-based
 streak check are paused so the app has full control of the stage and stats.
-On disconnect, gaze is cleared and the demo resumes. Once the device is
+On disconnect, gaze is cleared. The stage is saved (`fina`/`sub` in NVS), so it
+survives a reboot, and once any app or server has set it the demo auto-evolve
+never runs again. Once the device is
 server-linked (successful cloud state sync), the demo auto-evolve and the
 local streak tick stay off even while disconnected — the server is then
 authoritative for stage/streak.

@@ -12,7 +12,7 @@
   - heap via the C library (shares the ESP32 heap with BLE/Wi-Fi instead of
     a fixed LVGL pool)
   - log routed through a print callback (registered in ui/display.cpp)
-  - Montserrat sizes used by the chrome widgets
+  - DM Sans text with Montserrat as the fallback for symbols
 */
 
 #ifndef LV_CONF_H
@@ -33,12 +33,14 @@
 #define LV_LOG_USE_TIMESTAMP 0
 #define LV_LOG_USE_FILE_LINE 1
 
-/* Default dark theme fits the navy scene; accent gets overridden per-widget. */
+/* Default dark theme; ui/theme.cpp overrides the colors per widget. */
 #define LV_USE_THEME_DEFAULT 1
 #define LV_THEME_DEFAULT_DARK 1
-#define LV_FONT_DEFAULT LV_FONT_DEFAULT_MONTSERRAT_14
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(dm_sans_14)
+#define LV_FONT_DEFAULT &dm_sans_14
 
-/* Montserrat sizes used by the chrome (each enabled size costs flash). */
+/* DM Sans (ui/dm_sans_*.c) has no icons: LV_SYMBOL_* glyphs fall back to the
+   Montserrat of the same size, so every size in use stays enabled here. */
 #define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1

@@ -124,10 +124,9 @@ public:
   void setSyncWait(bool on, float nowSec);
   bool syncWaiting() const { return syncWait; }
 
-  // PetCanvas scene: two-zone sky/ground backdrop tinted per the app's
-  // BACKGROUND_COLORS themes (rgba composites over #0B2858), plus the
-  // animated ground shadow that mirrors the idle float / reactions.
-  // 6 themes, default = index 0 (the app default).
+  // Scene: the shared pixel sky (sky.h) in one of 6 themes named after the
+  // app's backgrounds, plus the animated shadow on the cloud the pet stands
+  // on. Default = index 0 (the app default).
   void setSceneTheme(uint8_t id);
   uint8_t sceneTheme() const { return curTheme; }
   static const char* sceneThemeName(uint8_t id);
@@ -136,6 +135,13 @@ public:
 
   // dca:hit celebration: LevelUpAnimation sparkle burst.
   void sparkleBurst(float nowSec) { burstT = nowSec; }
+
+  // Where the sprite sits on the screen, so its sky lines up with the rest.
+  void setSceneOrigin(int x, int y) { originX = x; originY = y; }
+
+  // Clothes/mood pickers: show a choice without changing item() or mood().
+  void setPreview(PetItem item, PetMoodId mood, float nowSec);
+  void clearPreview(float nowSec);
 
   void render(float nowSec);        // draw one frame into the sprite (no push)
 
@@ -205,10 +211,16 @@ private:
   bool      syncWait = false;
   PetMoodId preSyncMood = PetMoodId::MOOD_CALM;
 
-  // Scene backdrop theme (PetCanvas BACKGROUND_COLORS composites, cached)
+  // Picker preview (drawn instead of curItem/curMood while on)
+  bool      previewOn = false;
+  PetItem   previewItem = PetItem::ITEM_NONE;
+  PetMoodId previewMood = PetMoodId::MOOD_CALM;
+  PetMoodId previewFrom = PetMoodId::MOOD_CALM;
+  float     previewAtT = -10.0f;
+  PetItem   shownItem() const { return previewOn ? previewItem : curItem; }
+
   uint8_t   curTheme = 0;
-  uint16_t  skyColor = 0, groundColor = 0;
-  uint8_t   groundR = 0, groundG = 0, groundB = 0;   // for the shadow blend
+  int       originX = 0, originY = 0;
 
   // screen-space draw buffers
   float dx[NRAD], dy[NRAD];
@@ -217,8 +229,11 @@ private:
   Pose  poseAt(float nowSec) const;
   float radiusAt(const float* radii, float theta) const;
 
-  void  fillPoly(uint16_t color);   // triangle fan over dx/dy
-  void  fillPolyN(const float* xs, const float* ys, int n, uint16_t color);
+  // Smooth-edged polygon fill; alpha 255 = solid.
+  void  fillPolyN(const float* xs, const float* ys, int n, uint16_t color,
+                  uint8_t alpha = 255);
+  void  fillEllipse(float cx, float cy, float rx, float ry, uint16_t color,
+                    uint8_t alpha = 255);
   void  mapPoint(float ux, float uy, float rotC, float rotS,
                  float scale, float cx, float cy, float& sx, float& sy) const;
   void  drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
@@ -238,8 +253,9 @@ private:
   void  drawItem(const Anchor& an);   // anchored accessory artwork
   void  drawShirt(float cx, float cy);  // fitted tee from the body contour
   void  drawBurst(float nowSec, float cx, float cy);
-  void  drawBackdrop();               // sky/ground zones (scene theme)
+  void  drawBackdrop();               // sky.h, offset to the sprite
   void  drawShadow(float nowSec, float cx, float rScale);  // PetCanvas groundShadow
+  void  drawShine(const Pose& p, float rotC, float rotS, float scale, float cx, float cy);
   void  activityStop(float nowSec);
   void  updateActivity(float nowSec);
   void  drawActivity(float nowSec, float cx, float cy);

@@ -1,14 +1,11 @@
 /*
-  screen_dca.cpp — LVGL Portfolio/Positions screen (app design language):
-  - header: total portfolio value = sum(holdings x price_usd) across plans,
-    big USD number with a SOL equivalent under it when the SOL/USD rate is
-    known (BLE solusd: / NVS / standalone price feed)
-  - scrollable position cards with logo/monogram, bounded values, countdown
-    and holdings/buy line; the menu's Units row selects USD or SOL
-  - overdue plans get the warning-amber treatment
-  - focused cards scroll into view and use the shared spring feedback
-  - confirm opens/closes detail; detail confirm toggles pause/resume
-  - empty state and board-specific control hints stay in reserved regions
+  screen_dca.cpp — portfolio:
+  - total value of all plans (sum of holdings x price_usd) with the SOL
+    equivalent when the SOL/USD rate is known (BLE solusd: / NVS / price feed)
+  - one bubble per plan, two on screen at a time: logo, ticker, value, next
+    buy and amount; a late buy is marked yellow
+  - confirm opens the detail view, where confirm pauses or resumes the plan
+  - the menu's Units row selects USD or SOL for every amount
 
   Heap discipline: the list screen is built LAZILY on first show and freed
   on exit (auto_del), like the menu and create screens. Transitions never
@@ -30,6 +27,9 @@ namespace {
 // byte swap. (Marking them SWAPPED would push bytes verbatim and swap the
 // colors on the panel.)
 
+// The middle of each 48 px picture: the mark without its notched frame.
+constexpr int32_t CROP = (TOKEN_LOGO_SIZE - UI_TOKEN_LOGO) / 2;
+
 struct LogoDsc { const char* ticker; lv_image_dsc_t dsc; };
 LogoDsc logos[TOKEN_LOGO_COUNT];
 bool logosBuilt = false;
@@ -43,12 +43,13 @@ void buildLogos() {
     d.header.magic = LV_IMAGE_HEADER_MAGIC;
     d.header.cf = LV_COLOR_FORMAT_RGB565;
     d.header.flags = 0;
-    d.header.w = TOKEN_LOGO_SIZE;
-    d.header.h = TOKEN_LOGO_SIZE;
-    d.header.stride = 0;   // 0 = w * bpp
+    d.header.w = UI_TOKEN_LOGO;
+    d.header.h = UI_TOKEN_LOGO;
+    d.header.stride = TOKEN_LOGO_SIZE * 2;   // rows of the full picture
     d.header.reserved_2 = 0;
-    d.data_size = TOKEN_LOGO_SIZE * TOKEN_LOGO_SIZE * 2;
-    d.data = reinterpret_cast<const uint8_t*>(TOKEN_LOGOS[i].data);
+    d.data_size = UI_TOKEN_LOGO * TOKEN_LOGO_SIZE * 2;
+    d.data = reinterpret_cast<const uint8_t*>(
+        TOKEN_LOGOS[i].data + CROP * TOKEN_LOGO_SIZE + CROP);
   }
 }
 
@@ -67,6 +68,13 @@ const lv_image_dsc_t* uiTokenLogoDsc(const char* ticker) {
   return logoFor(ticker);
 }
 
+// Drawn 1:1, because LVGL only rounds images it doesn't scale.
+lv_obj_t* uiTokenLogo(lv_obj_t* parent) {
+  lv_obj_t* img = lv_image_create(parent);
+  lv_obj_set_style_radius(img, UI_TOKEN_LOGO / 2, 0);
+  return img;
+}
+
 namespace {
 
 // Monogram-chip color for tickers without a logo: brand colors for the
@@ -80,11 +88,11 @@ void hsv2rgb(float h, float s, float v, uint8_t& r, uint8_t& g, uint8_t& b) {
   int seg = static_cast<int>(h * 6.0f) % 6;
   switch (seg) {
     case 0: rr = c; gg = x; bb = 0; break;
-    case 1: rr = x; gg = c; bb = c; break;
-    case 2: rr = 0; gg = 0; bb = c; break;
+    case 1: rr = x; gg = c; bb = 0; break;
+    case 2: rr = 0; gg = c; bb = x; break;
     case 3: rr = 0; gg = x; bb = c; break;
-    case 4: rr = 0; gg = 0; bb = x; break;
-    default: rr = 0; gg = x; bb = x; break;
+    case 4: rr = x; gg = 0; bb = c; break;
+    default: rr = c; gg = 0; bb = x; break;
   }
   r = static_cast<uint8_t>((rr + m) * 255.0f);
   g = static_cast<uint8_t>((gg + m) * 255.0f);
@@ -138,24 +146,37 @@ lv_obj_t* cardChip[kDcaMaxPlans];    // monogram fallback circle label
 lv_obj_t* cardTicker[kDcaMaxPlans];
 lv_obj_t* cardValue[kDcaMaxPlans];
 lv_obj_t* cardCountdown[kDcaMaxPlans];
-lv_obj_t* cardSub[kDcaMaxPlans];
+lv_obj_t* cardAmount[kDcaMaxPlans];
 lv_obj_t* emptyLabel;
-lv_obj_t* emptyHint;
 
 lv_obj_t* dLogo;
 lv_obj_t* dChip;
-lv_obj_t* dTicker;
-lv_obj_t* dPrice;
-lv_obj_t* dStatVal[4];               // BUY / BUYS / HELD / VALUE
-lv_obj_t* nbCap;
+lv_obj_t* dTitle;
+lv_obj_t* dStatVal[4];               // each buy / buys / held / worth
 lv_obj_t* dCountdown;
 lv_obj_t* pauseBtn;
 lv_obj_t* pauseLabel;
-lv_obj_t* detailHint;
 
-lv_obj_t* newCard;                   // trailing "+ New plan" card
+lv_obj_t* newCard;                   // trailing "New plan" card
+lv_obj_t* newLabel;
+
+constexpr int32_t CARD_W = 192;
+constexpr int32_t CARD_H = 58;
+constexpr int32_t CARD_GAP = 4;
+constexpr int32_t NEW_CARD = -1;     // newCard's user data
 
 int8_t detailSlot = -1;
+bool wifiOnline = false;   // remembered for the next lazy build
+
+lv_obj_t* monogram(lv_obj_t* parent, int32_t size) {
+  lv_obj_t* l = uiLabel(parent, &dm_sans_16, UI_COL_TEXT);
+  lv_obj_set_size(l, size, size);
+  lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_pad_top(l, (size - lv_font_get_line_height(&dm_sans_16)) / 2, 0);
+  return l;
+}
 
 void openDetail(uint8_t slot);   // defined below
 lv_obj_t* buildDetailScreen();
@@ -174,7 +195,7 @@ void groupSetCards(bool keepFocus) {
   uiGroupSet(visible, n, keepFocus);
 }
 
-// Monogram-chip fallback: white initials on the token color (48 px circle).
+// Monogram-chip fallback: white initials on the token color.
 void fillChip(lv_obj_t* chip, const char* ticker) {
   size_t tl = strlen(ticker);
   char init[4] = { 0, 0, 0, 0 };
@@ -207,18 +228,16 @@ void headerFill() {
     double v = uiPlanValueUsd(g_ui.plans[i]);
     if (v > 0.0) { total += v; anyPrice = true; }
   }
-  char buf[20];
+  char buf[28];
   if (anyPrice) {
     uiFmtUsd(total, buf, sizeof(buf));
-    lv_obj_set_style_text_color(totalVal, UI_COL_TEXT, 0);
   } else {
     strlcpy(buf, g_ui.planCount > 0 ? "$--" : "$0.00", sizeof(buf));
-    lv_obj_set_style_text_color(totalVal, UI_COL_MUTED, 0);
   }
   lv_label_set_text(totalVal, buf);
 
   if (anyPrice && g_ui.solUsd > 0.0f) {
-    snprintf(buf, sizeof(buf), "~%.2f SOL", total / static_cast<double>(g_ui.solUsd));
+    snprintf(buf, sizeof(buf), "about %.2f SOL", total / static_cast<double>(g_ui.solUsd));
     lv_label_set_text(totalSol, buf);
     lv_obj_set_hidden(totalSol, false);
   } else {
@@ -243,47 +262,66 @@ void cardFill(uint8_t slot) {
     lv_obj_set_hidden(cardLogo[slot], true);
   }
 
+  bool focused = lv_obj_has_state(card[slot], LV_STATE_FOCUSED);
+  lv_color_t strong = focused ? UI_COL_INK : UI_COL_TEXT;
+  lv_color_t quiet = focused ? UI_COL_INK_MUTED : UI_COL_MUTED;
+
   lv_label_set_text(cardTicker[slot], p.ticker);
-  lv_obj_set_style_text_color(cardTicker[slot], paused ? UI_COL_MUTED : UI_COL_TEXT, 0);
+  lv_obj_set_style_text_color(cardTicker[slot], strong, 0);
 
   char buf[24];
   fmtValue(p, buf, sizeof(buf));
   lv_label_set_text(cardValue[slot], buf);
-  lv_obj_set_style_text_color(cardValue[slot], paused ? UI_COL_MUTED : UI_COL_TEXT, 0);
+  lv_obj_set_style_text_color(cardValue[slot], strong, 0);
 
-  char cd[12];
-  if (paused) strlcpy(cd, "paused", sizeof(cd));
-  else uiFmtCountdown(p.nextBuyEpoch, g_ui.epoch, cd, sizeof(cd));
-  lv_label_set_text(cardCountdown[slot], cd);
-  lv_obj_set_style_text_color(cardCountdown[slot],
-      paused ? UI_COL_MUTED : (od ? UI_COL_WARNING : UI_COL_MUTED), 0);
+  if (paused) strlcpy(buf, "paused", sizeof(buf));
+  else uiFmtCountdown(p.nextBuyEpoch, g_ui.epoch, buf, sizeof(buf));
+  lv_label_set_text(cardCountdown[slot], buf);
+  lv_obj_set_style_text_color(cardCountdown[slot], od ? UI_COL_ON_REWARD : quiet, 0);
+  lv_obj_set_style_bg_opa(cardCountdown[slot], od ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+  lv_obj_set_style_translate_x(cardCountdown[slot], od ? 0 : -6, 0);
 
-  char amt[16];
-  uiFmtAmount(p, amt, sizeof(amt));
-  char qty[12];
-  uiFmtQty(static_cast<double>(p.holdingsHeld), qty, sizeof(qty));
-  snprintf(buf, sizeof(buf), "%s held " LV_SYMBOL_BULLET " %s", qty, amt);
-  lv_label_set_text(cardSub[slot], buf);
+  uiFmtAmount(p, buf, sizeof(buf));
+  lv_label_set_text(cardAmount[slot], buf);
+  lv_obj_set_style_text_color(cardAmount[slot], quiet, 0);
+}
 
-  lv_obj_set_style_border_color(card[slot], od ? UI_COL_WARNING : UI_COL_BORDER, 0);
+void cardPaint(lv_obj_t* obj) {
+  int32_t slot = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(obj)));
+  if (slot != NEW_CARD) { if (slot < g_ui.planCount) cardFill(static_cast<uint8_t>(slot)); }
+  else lv_obj_set_style_text_color(newLabel,
+      lv_obj_has_state(obj, LV_STATE_FOCUSED) ? UI_COL_INK : UI_COL_TEXT, 0);
 }
 
 void cardFocused(lv_event_t* e) {
   lv_obj_t* target = lv_event_get_target_obj(e);
-  lv_obj_scroll_to_view(target, LV_ANIM_ON);
-  uiThemeFocusPop(target);
+  int32_t slot = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(target)));
+  int32_t at = slot == NEW_CARD ? g_ui.planCount : slot;
+  // Two cards fit. The focused one is on top, except the last of the list.
+  int32_t top = at > 0 && at == g_ui.planCount ? at - 1 : at;
+  lv_obj_scroll_to_y(col, top * (CARD_H + CARD_GAP), LV_ANIM_ON);
+  cardPaint(target);
+  uiBubbleFocus(target, true);
+  uiSceneDots(listScr, UiDots::Right, g_ui.planCount + 1, static_cast<uint8_t>(at));
+  uiSceneHintAction(listScr, slot == NEW_CARD ? "start" : "open");
+}
+
+void cardDefocused(lv_event_t* e) {
+  lv_obj_t* target = lv_event_get_target_obj(e);
+  cardPaint(target);
+  uiBubbleFocus(target, false);
 }
 
 void cardClicked(lv_event_t* e) {
   lv_obj_t* target = lv_event_get_target_obj(e);
-  uiThemePress(target);
+  uiPress(target);
   uint8_t slot = static_cast<uint8_t>(
       reinterpret_cast<intptr_t>(lv_obj_get_user_data(target)));
   openDetail(slot);
 }
 
 void newCardClicked(lv_event_t* e) {
-  uiThemePress(lv_event_get_target_obj(e));
+  uiPress(lv_event_get_target_obj(e));
   uiScreenCreateShow();
 }
 
@@ -306,19 +344,12 @@ void detailFill() {
     lv_obj_set_hidden(dLogo, true);
   }
 
-  lv_label_set_text(dTicker, p.ticker);
+  char buf[48];
+  if (p.priceUsd > 0.0f)
+    snprintf(buf, sizeof(buf), "%s  $%.2f", p.ticker, static_cast<double>(p.priceUsd));
+  else strlcpy(buf, p.ticker, sizeof(buf));
+  lv_label_set_text(dTitle, buf);
 
-  if (p.priceUsd > 0.0f) {
-    char pr[16];
-    snprintf(pr, sizeof(pr), "$%.2f", static_cast<double>(p.priceUsd));
-    lv_label_set_text(dPrice, pr);
-    lv_obj_set_style_text_color(dPrice, UI_COL_TEXT, 0);
-  } else {
-    lv_label_set_text(dPrice, "$--");
-    lv_obj_set_style_text_color(dPrice, UI_COL_MUTED, 0);
-  }
-
-  char buf[20];
   uiFmtAmount(p, buf, sizeof(buf));
   lv_label_set_text(dStatVal[0], buf);
   snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(p.buys));
@@ -329,26 +360,22 @@ void detailFill() {
   lv_label_set_text(dStatVal[3], buf);
 
   lv_label_set_text(pauseLabel, paused ? LV_SYMBOL_PLAY "  Resume" : LV_SYMBOL_PAUSE "  Pause");
-  lv_label_set_text(detailHint, paused ? "push resume  " LV_SYMBOL_BULLET "  back"
-                                      : "push pause  " LV_SYMBOL_BULLET "  back");
   if (paused) {
-    lv_label_set_text(nbCap, "STATUS");
-    lv_label_set_text(dCountdown, "PAUSED");
-    lv_obj_set_style_text_color(dCountdown, UI_COL_WARNING, 0);
-    return;
+    strlcpy(buf, "No buys while paused", sizeof(buf));
+  } else {
+    char cd[12];
+    uiFmtCountdown(p.nextBuyEpoch, g_ui.epoch, cd, sizeof(cd));
+    snprintf(buf, sizeof(buf), "Next buy %s", cd);
   }
-  lv_label_set_text(nbCap, "NEXT BUY");
-
-  char cd[12];
-  uiFmtCountdown(p.nextBuyEpoch, g_ui.epoch, cd, sizeof(cd));
-  lv_label_set_text(dCountdown, cd);
-  lv_obj_set_style_text_color(dCountdown, od ? UI_COL_WARNING : UI_COL_TEXT, 0);
+  lv_label_set_text(dCountdown, buf);
+  lv_obj_set_style_text_color(dCountdown, od ? UI_COL_REWARD : UI_COL_TEXT, 0);
 }
 
 void openDetail(uint8_t slot) {
   if (!detailScr) buildDetailScreen();
   detailSlot = static_cast<int8_t>(slot);
   detailFill();
+  uiSceneHintAction(detailScr, uiPlanPaused(g_ui.plans[slot]) ? "resume" : "pause");
   lv_obj_t* one[1] = { pauseBtn };
   uiGroupSet(one, 1, false);
   lv_screen_load_anim(detailScr, LV_SCR_LOAD_ANIM_MOVE_LEFT, 160, 0, false);
@@ -356,75 +383,41 @@ void openDetail(uint8_t slot) {
 
 lv_obj_t* buildDetailScreen() {
   detailScr = lv_obj_create(nullptr);
-  uiThemeScreen(detailScr);
+  uiScene(detailScr, sky::Scene::LIST);
 
-  // Circular panel: on the round display a rounded rectangle's corners were
-  // cut off by the bezel; a ring reads as deliberate. Every text row below
-  // is placed inside the circle's chord at its height.
-  lv_obj_t* detailPanel = lv_obj_create(detailScr);
-  lv_obj_set_size(detailPanel, 232, 232);
-  lv_obj_center(detailPanel);
-  uiThemeCard(detailPanel);
-  lv_obj_set_style_radius(detailPanel, LV_RADIUS_CIRCLE, 0);
+  dLogo = uiTokenLogo(detailScr);
+  lv_obj_align(dLogo, LV_ALIGN_TOP_MID, 0, 14);
+  dChip = monogram(detailScr, UI_TOKEN_LOGO);
+  lv_obj_align(dChip, LV_ALIGN_TOP_MID, 0, 14);
 
-  dLogo = lv_image_create(detailScr);
-  lv_obj_align(dLogo, LV_ALIGN_TOP_LEFT, 38, 44);
+  dTitle = uiLabelBox(detailScr, &dm_sans_16, UI_COL_TEXT, 190);
+  lv_obj_align(dTitle, LV_ALIGN_TOP_MID, 0, 55);
 
-  dChip = uiThemeLabel(detailScr, &lv_font_montserrat_20, lv_color_white());
-  lv_obj_set_size(dChip, 48, 48);
-  lv_obj_align(dChip, LV_ALIGN_TOP_LEFT, 38, 44);
-  lv_obj_set_style_bg_opa(dChip, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(dChip, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_text_align(dChip, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_pad_top(dChip, 12, 0);
-
-  dTicker = uiThemeLabel(detailScr, &lv_font_montserrat_20, UI_COL_TEXT);
-  uiThemeTextBounds(dTicker, 110, 24);
-  lv_obj_align(dTicker, LV_ALIGN_TOP_LEFT, 96, 44);
-
-  // 20 pt (not 28): "$1234.56" must fit the 110 px zone without ellipsis.
-  dPrice = uiThemeLabel(detailScr, &lv_font_montserrat_20, UI_COL_TEXT);
-  uiThemeTextBounds(dPrice, 110, 24);
-  lv_obj_align(dPrice, LV_ALIGN_TOP_LEFT, 96, 68);
-
-  static const char* STAT_CAPTIONS[4] = { "BUY", "BUYS", "HELD", "VALUE" };
-  const int statX[4] = { 26, 124, 26, 124 };
-  const int statY[4] = { 100, 100, 130, 130 };
+  lv_obj_t* stats = uiBox(detailScr, 204, 72);
+  lv_obj_set_style_bg_color(stats, UI_COL_CLOUD, 0);
+  lv_obj_set_style_bg_opa(stats, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(stats, UI_RADIUS_CARD, 0);
+  lv_obj_align(stats, LV_ALIGN_TOP_MID, 0, 79);
+  static const char* const CAPTIONS[4] = { "each buy", "buys so far", "held", "worth" };
   for (int i = 0; i < 4; i++) {
-    lv_obj_t* cap = uiThemeLabel(detailScr, &lv_font_montserrat_12, UI_COL_MUTED);
-    lv_label_set_text(cap, STAT_CAPTIONS[i]);
-    lv_obj_align(cap, LV_ALIGN_TOP_LEFT, statX[i], statY[i]);
-    dStatVal[i] = uiThemeLabel(detailScr, &lv_font_montserrat_14, UI_COL_TEXT);
-    uiThemeTextBounds(dStatVal[i], 94, 18);
-    lv_obj_align(dStatVal[i], LV_ALIGN_TOP_LEFT, statX[i], statY[i] + 15);
+    int32_t x = i % 2 ? 46 : -46, y = i / 2 ? 37 : 5;
+    dStatVal[i] = uiLabelBox(stats, &dm_sans_14, UI_COL_INK, 88);
+    lv_obj_align(dStatVal[i], LV_ALIGN_TOP_MID, x, y);
+    lv_obj_t* cap = uiLabel(stats, &dm_sans_12, UI_COL_INK_MUTED);
+    lv_label_set_text(cap, CAPTIONS[i]);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, x, y + 15);
   }
 
-  nbCap = uiThemeLabel(detailScr, &lv_font_montserrat_12, UI_COL_MUTED);
-  lv_label_set_text(nbCap, "NEXT BUY");
-  lv_obj_align(nbCap, LV_ALIGN_TOP_LEFT, 40, 168);
+  dCountdown = uiLabelBox(detailScr, &dm_sans_12, UI_COL_TEXT, 180);
+  lv_obj_align(dCountdown, LV_ALIGN_TOP_MID, 0, 154);
 
-  dCountdown = uiThemeLabel(detailScr, &lv_font_montserrat_14, UI_COL_TEXT);
-  uiThemeTextBounds(dCountdown, 96, 18);
-  lv_obj_set_style_text_align(dCountdown, LV_TEXT_ALIGN_RIGHT, 0);
-  lv_obj_align(dCountdown, LV_ALIGN_TOP_RIGHT, -40, 160);
+  pauseBtn = uiButton(detailScr, "", 124);
+  lv_obj_set_height(pauseBtn, 26);
+  lv_obj_align(pauseBtn, LV_ALIGN_TOP_MID, 0, 171);
+  pauseLabel = lv_obj_get_child(pauseBtn, 0);
+  lv_obj_set_style_text_font(pauseLabel, &dm_sans_14, 0);
 
-  pauseBtn = lv_obj_create(detailScr);
-  lv_obj_set_size(pauseBtn, 140, 28);
-  lv_obj_align(pauseBtn, LV_ALIGN_BOTTOM_MID, 0, -32);
-  uiThemeButton(pauseBtn);
-  lv_obj_set_style_border_width(pauseBtn, 3, LV_STATE_FOCUSED);
-  lv_obj_set_style_border_color(pauseBtn, UI_COL_TEXT, LV_STATE_FOCUSED);
-  lv_obj_set_clickable(pauseBtn, true);
-  pauseLabel = uiThemeLabel(pauseBtn, &lv_font_montserrat_14, UI_COL_TEXT);
-  lv_label_set_text(pauseLabel, "Pause plan");
-  lv_obj_center(pauseLabel);
-
-  detailHint = uiThemeLabel(detailScr, &lv_font_montserrat_12, UI_COL_PRIMARY);
-  uiThemeTextBounds(detailHint, 130, 16);
-  lv_obj_set_style_text_align(detailHint, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text(detailHint, "push pause  " LV_SYMBOL_BULLET "  back");
-  lv_obj_align(detailHint, LV_ALIGN_BOTTOM_MID, 0, -16);
-
+  uiSceneHint(detailScr, "pause");
   return detailScr;
 }
 
@@ -432,108 +425,77 @@ lv_obj_t* buildDetailScreen() {
 
 lv_obj_t* buildListScreen() {
   listScr = lv_obj_create(nullptr);
-  uiThemeScreen(listScr);
+  uiScene(listScr, sky::Scene::LIST);
 
-  lv_obj_t* title = uiThemeLabel(listScr, &lv_font_montserrat_12, UI_COL_EYEBROW);
-  lv_obj_set_style_text_letter_space(title, 1, 0);
-  lv_label_set_text(title, "PORTFOLIO");
-  lv_obj_align(title, LV_ALIGN_TOP_MID, -8, 14);
+  lv_obj_t* title = uiLabel(listScr, &dm_sans_12, UI_COL_MUTED);
+  lv_label_set_text(title, "Portfolio");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
-  // Wi-Fi glyph right of the title (the round panel clips the top-right
-  // corner, so it rides the title row; x <= 172 stays inside the chord).
-  wifiLabel = uiThemeLabel(listScr, &lv_font_montserrat_12, UI_COL_MUTED);
-  lv_label_set_text(wifiLabel, LV_SYMBOL_WIFI);
-  lv_obj_align(wifiLabel, LV_ALIGN_TOP_MID, 44, 14);
-
-  totalVal = uiThemeLabel(listScr, &lv_font_montserrat_28, UI_COL_TEXT);
+  totalVal = uiLabel(listScr, &dm_sans_28, UI_COL_TEXT);
   lv_label_set_text(totalVal, "$0.00");
-  lv_obj_align(totalVal, LV_ALIGN_TOP_MID, 0, 26);
+  lv_obj_align(totalVal, LV_ALIGN_TOP_MID, 0, 22);
 
-  totalSol = uiThemeLabel(listScr, &lv_font_montserrat_12, UI_COL_MUTED);
+  totalSol = uiLabel(listScr, &dm_sans_12, UI_COL_MUTED);
   lv_obj_align(totalSol, LV_ALIGN_TOP_MID, 0, 56);
   lv_obj_set_hidden(totalSol, true);
 
-  // The column and cards stay inside the circle's ~180 px bottom chord.
-  col = lv_obj_create(listScr);
-  lv_obj_set_size(col, 190, 110);
+  wifiLabel = uiLabel(listScr, &dm_sans_12, UI_COL_PRIMARY);
+  lv_label_set_text(wifiLabel, LV_SYMBOL_WIFI);
+  lv_obj_align(wifiLabel, LV_ALIGN_TOP_LEFT, 40, 46);
+  uiScreenDcaSetWifiOnline(wifiOnline);
+
+  col = uiBubbleList(listScr, CARD_W + 8, 2 * CARD_H + CARD_GAP, CARD_GAP);
   lv_obj_align(col, LV_ALIGN_TOP_MID, 0, 76);
-  lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(col, 0, 0);
-  lv_obj_set_style_pad_all(col, 1, 0);
-  lv_obj_set_style_pad_row(col, 4, 0);
-  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_scroll_dir(col, LV_DIR_VER);
-  lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_AUTO);
-  lv_obj_set_style_bg_color(col, UI_COL_PRIMARY, LV_PART_SCROLLBAR);
-  lv_obj_set_style_bg_opa(col, LV_OPA_COVER, LV_PART_SCROLLBAR);
-  lv_obj_set_style_width(col, 3, LV_PART_SCROLLBAR);
-  lv_obj_set_style_radius(col, 2, LV_PART_SCROLLBAR);
 
   for (size_t i = 0; i < kDcaMaxPlans; i++) {
-    card[i] = lv_obj_create(col);
-    lv_obj_set_size(card[i], 182, 56);
-    uiThemeCard(card[i]);
+    card[i] = uiBubble(col, CARD_W, CARD_H);
     lv_obj_set_clickable(card[i], true);
     lv_obj_set_user_data(card[i], reinterpret_cast<void*>(static_cast<intptr_t>(i)));
     lv_obj_add_event_cb(card[i], cardClicked, LV_EVENT_CLICKED, nullptr);
     lv_obj_add_event_cb(card[i], cardFocused, LV_EVENT_FOCUSED, nullptr);
+    lv_obj_add_event_cb(card[i], cardDefocused, LV_EVENT_DEFOCUSED, nullptr);
     // NOT added to the focus group here — groupSetCards() tracks visibility.
 
-    // Card zones are bounded for the 182 px card and its countdown column.
-    cardLogo[i] = lv_image_create(card[i]);
-    lv_obj_align(cardLogo[i], LV_ALIGN_LEFT_MID, 0, 0);
-    lv_image_set_scale(cardLogo[i], 204);   // 48 -> 38 px inside the compact card
+    cardLogo[i] = uiTokenLogo(card[i]);
+    lv_obj_align(cardLogo[i], LV_ALIGN_LEFT_MID, 17, 0);
+    cardChip[i] = monogram(card[i], UI_TOKEN_LOGO);
+    lv_obj_align(cardChip[i], LV_ALIGN_LEFT_MID, 17, 0);
 
-    cardChip[i] = uiThemeLabel(card[i], &lv_font_montserrat_14, lv_color_white());
-    lv_obj_set_size(cardChip[i], 38, 38);
-    lv_obj_align(cardChip[i], LV_ALIGN_LEFT_MID, 6, 0);
-    lv_obj_set_style_bg_opa(cardChip[i], LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(cardChip[i], LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_text_align(cardChip[i], LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_pad_top(cardChip[i], 10, 0);
+    cardTicker[i] = uiLabelBox(card[i], &dm_sans_14, UI_COL_TEXT, 62, LV_TEXT_ALIGN_LEFT);
+    lv_obj_align(cardTicker[i], LV_ALIGN_TOP_LEFT, 59, 11);
+    cardValue[i] = uiLabelBox(card[i], &dm_sans_14, UI_COL_TEXT, 70, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_align(cardValue[i], LV_ALIGN_TOP_RIGHT, -18, 11);
 
-    cardTicker[i] = uiThemeLabel(card[i], &lv_font_montserrat_14, UI_COL_TEXT);
-    uiThemeTextBounds(cardTicker[i], 60, 18);
-    lv_obj_align(cardTicker[i], LV_ALIGN_TOP_LEFT, 52, 4);
-
-    cardValue[i] = uiThemeLabel(card[i], &lv_font_montserrat_16, UI_COL_TEXT);
-    uiThemeTextBounds(cardValue[i], 122, 18);
-    lv_obj_align(cardValue[i], LV_ALIGN_TOP_LEFT, 52, 21);
-
-    cardSub[i] = uiThemeLabel(card[i], &lv_font_montserrat_12, UI_COL_MUTED);
-    uiThemeTextBounds(cardSub[i], 122, 15);
-    lv_obj_align(cardSub[i], LV_ALIGN_TOP_LEFT, 52, 39);
-
-    cardCountdown[i] = uiThemeLabel(card[i], &lv_font_montserrat_12, UI_COL_MUTED);
-    uiThemeTextBounds(cardCountdown[i], 60, 15);
-    lv_obj_set_style_text_align(cardCountdown[i], LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(cardCountdown[i], LV_ALIGN_TOP_RIGHT, -8, 6);
+    cardCountdown[i] = uiLabel(card[i], &dm_sans_12, UI_COL_MUTED);
+    lv_obj_set_style_bg_color(cardCountdown[i], UI_COL_REWARD, 0);
+    lv_obj_set_style_radius(cardCountdown[i], UI_RADIUS_PILL, 0);
+    lv_obj_set_style_pad_hor(cardCountdown[i], 6, 0);
+    lv_obj_align(cardCountdown[i], LV_ALIGN_TOP_LEFT, 59, 31);
+    cardAmount[i] = uiLabelBox(card[i], &dm_sans_12, UI_COL_MUTED, 58, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_align(cardAmount[i], LV_ALIGN_TOP_RIGHT, -18, 31);
 
     lv_obj_set_hidden(card[i], true);
   }
 
-  // Trailing "+ New plan" card: always visible, sits after the last plan.
-  newCard = lv_obj_create(col);
-  lv_obj_set_size(newCard, 182, 44);
-  uiThemeCard(newCard);
+  // Trailing "New plan" card: always visible, sits after the last plan.
+  newCard = uiBubble(col, CARD_W, CARD_H);
   lv_obj_set_clickable(newCard, true);
+  lv_obj_set_user_data(newCard, reinterpret_cast<void*>(static_cast<intptr_t>(NEW_CARD)));
   lv_obj_add_event_cb(newCard, newCardClicked, LV_EVENT_CLICKED, nullptr);
   lv_obj_add_event_cb(newCard, cardFocused, LV_EVENT_FOCUSED, nullptr);
-  lv_obj_t* plus = uiThemeLabel(newCard, &lv_font_montserrat_14, UI_COL_PRIMARY);
-  lv_label_set_text(plus, LV_SYMBOL_PLUS "  New plan");
-  lv_obj_center(plus);
+  lv_obj_add_event_cb(newCard, cardDefocused, LV_EVENT_DEFOCUSED, nullptr);
+  lv_obj_align(uiIcon(newCard, &icon_plus), LV_ALIGN_LEFT_MID, 23, 0);
+  newLabel = uiLabel(newCard, &dm_sans_16, UI_COL_TEXT);
+  lv_label_set_text(newLabel, "New plan");
+  lv_obj_align(newLabel, LV_ALIGN_LEFT_MID, 59, 0);
 
-  emptyLabel = uiThemeLabel(listScr, &lv_font_montserrat_14, UI_COL_PRIMARY);
-  lv_label_set_text(emptyLabel, LV_SYMBOL_LIST "  no plans yet");
-  lv_obj_align(emptyLabel, LV_ALIGN_CENTER, 0, 24);
-  emptyHint = uiThemeLabel(listScr, &lv_font_montserrat_12, UI_COL_MUTED);
-  uiThemeTextBounds(emptyHint, 180, 16);
-  lv_obj_set_style_text_align(emptyHint, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text(emptyHint, "start with " LV_SYMBOL_PLUS " New plan");
-  lv_obj_align(emptyHint, LV_ALIGN_CENTER, 0, 44);
+  emptyLabel = uiLabel(listScr, &dm_sans_14, UI_COL_TEXT);
+  lv_obj_set_width(emptyLabel, 180);
+  lv_obj_set_style_text_align(emptyLabel, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_text(emptyLabel, "Pick a token, an amount and how often to buy");
+  lv_obj_align(emptyLabel, LV_ALIGN_TOP_MID, 0, 146);
 
-  uiThemeControlHint(listScr, "open");
+  uiSceneHint(listScr, "open");
 
   // Cards/empty state reflect the plan mirror immediately on build.
   for (size_t i = 0; i < kDcaMaxPlans; i++) {
@@ -546,7 +508,6 @@ lv_obj_t* buildListScreen() {
   }
   bool empty = g_ui.planCount == 0;
   lv_obj_set_hidden(emptyLabel, !empty);
-  lv_obj_set_hidden(emptyHint, !empty);
 
   return listScr;
 }
@@ -569,11 +530,9 @@ bool uiScreenDcaOnList() {
 // the shell is auto-deleted — the two full screens never coexist.
 void uiScreenDcaShrinkList() {
   if (!listScr || !col) return;
-  for (size_t i = 0; i < kDcaMaxPlans; i++) lv_anim_delete(card[i], nullptr);
-  lv_anim_delete(newCard, nullptr);
-  lv_obj_delete(col);   // cards + "+ New plan" go with it
-  col = nullptr;
   uiGroupSet(nullptr, 0, false);   // no dangling focused objects
+  lv_obj_delete(col);   // the cards go with it, and their animations
+  col = nullptr;
 }
 
 void uiScreenDcaListFreed() {
@@ -595,12 +554,19 @@ void uiScreenDcaShow() {
   // rebuild underneath (return-trip heap peak — see uiScreenCreateShrink).
   bool fromCreate = g_ui.createScreen && lv_screen_active() == g_ui.createScreen;
   if (fromCreate) uiScreenCreateShrink();
+  // Same for the menu's rows: the two lists never coexist.
+  bool freeMenu = g_ui.menuScreen && lv_screen_active() == g_ui.menuScreen;
+  if (freeMenu) {
+    uiScreenMenuShrink();
+  } else if (g_ui.menuScreen && lv_display_get_screen_prev(nullptr) != g_ui.menuScreen) {
+    lv_obj_delete(g_ui.menuScreen);   // left behind by the code lock screen
+    uiScreenMenuFreed();
+  }
   if (!listScr) { buildListScreen(); g_ui.dcaScreen = listScr; }
   detailSlot = -1;
   headerFill();
   groupSetCards(false);
-  // Lazy screens (menu / create) free their widgets on exit via auto_del.
-  bool freeMenu = g_ui.menuScreen && lv_screen_active() == g_ui.menuScreen;
+  // Lazy screens (menu / create) free their shells on exit via auto_del.
   lv_screen_load_anim(listScr, LV_SCR_LOAD_ANIM_MOVE_LEFT, 160, 0,
                       fromCreate || freeMenu);
   if (fromCreate) uiScreenCreateFreed();
@@ -647,7 +613,6 @@ void uiScreenDcaPlansChanged() {
     }
     bool empty = g_ui.planCount == 0;
     lv_obj_set_hidden(emptyLabel, !empty);
-    lv_obj_set_hidden(emptyHint, !empty);
     // Keep group membership in sync with visibility, but only while a
     // portfolio screen is up — the menu screen owns the group when active.
     lv_obj_t* act = lv_screen_active();
@@ -677,8 +642,10 @@ bool uiScreenDcaDetailOpen() {
 }
 
 void uiScreenDcaCloseDetail() {
+  int8_t from = detailSlot;
   detailSlot = -1;
   groupSetCards(true);
+  if (from >= 0 && from < static_cast<int8_t>(g_ui.planCount)) lv_group_focus_obj(card[from]);
   lv_screen_load_anim(listScr, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 160, 0, false);
 }
 
@@ -711,9 +678,12 @@ void uiScreenDcaTogglePause() {
   if (detailSlot < 0 || detailSlot >= static_cast<int8_t>(g_ui.planCount)) return;
   if (g_ui.actions.togglePause)
     g_ui.actions.togglePause(static_cast<uint8_t>(detailSlot));
+  if (detailSlot >= 0 && detailSlot < static_cast<int8_t>(g_ui.planCount))
+    uiSceneHintAction(detailScr, uiPlanPaused(g_ui.plans[detailSlot]) ? "resume" : "pause");
+  uiPress(pauseBtn);
 }
 
 void uiScreenDcaSetWifiOnline(bool online) {
-  if (!listScr) return;
-  lv_obj_set_style_text_color(wifiLabel, online ? UI_COL_PRIMARY : UI_COL_MUTED, 0);
+  wifiOnline = online;
+  if (listScr) lv_obj_set_style_text_opa(wifiLabel, online ? LV_OPA_COVER : LV_OPA_40, 0);
 }

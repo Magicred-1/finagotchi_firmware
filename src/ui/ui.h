@@ -76,6 +76,8 @@ void setSolUsd(float rate);
 // Reward variant is app amber — the dca:hit "magic moment".
 void enqueueToast(const char* text);
 void enqueueRewardToast(const char* text);
+// The pet reached a new one of the 12 stages.
+void celebrateStage(uint8_t subStage);
 
 // Menu screen row labels (main.cpp keeps them in sync from blePushState).
 void setMenuAccessory(const char* name);

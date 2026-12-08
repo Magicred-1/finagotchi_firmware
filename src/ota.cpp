@@ -25,6 +25,7 @@
   and the device boots normally).
 */
 
+#include "boot_screen.h"
 #include "ota.h"
 
 #include <WiFi.h>
@@ -58,61 +59,49 @@ constexpr int     BATTERY_EMPTY_MV = 3000;
 constexpr int     BATTERY_PRESENT_MV = 2500;
 constexpr int     OTA_MIN_BATTERY_PCT = 40;
 
-// --- raw TFT progress screen -------------------------------------------------
+// --- progress screen (drawn without LVGL, see boot_screen.h) ------------------
 
 struct OtaScreen {
   TFT_eSPI* tft;
-  uint16_t bg, text, muted, accent, danger;
+  char subtitle[48];
+  char line1[40], line2[40];
+  int pct = 0;
   int lastPct = -1;
+  bool error = false;
 };
 
 OtaScreen scr;
 
-// Round 240 px panel: every line is centered and kept well inside the
-// circle (title at y 64 has a ~212 px chord; font 4 "Updating" is ~110 px).
-// Lines are padded to a fixed width so a shorter string fully overwrites a
-// longer previous one (no ghost characters).
-void drawCentered(const char* text, int y, uint16_t color, int padW) {
-  TFT_eSPI& tft = *scr.tft;
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(color, scr.bg);
-  tft.setTextPadding(padW);
-  tft.drawString(text, tft.width() / 2, y);
-  tft.setTextPadding(0);
+void screenDraw(bool everything) {
+  bootscreen::Update u;
+  u.subtitle = scr.subtitle;
+  u.pct = scr.pct;
+  u.line1 = scr.line1;
+  u.line2 = scr.line2;
+  u.error = scr.error;
+  bootscreen::update(*scr.tft, u, everything);
 }
 
 void screenStatic(const char* subtitle) {
-  TFT_eSPI& tft = *scr.tft;
-  tft.fillScreen(scr.bg);
-  tft.setTextSize(1);
-  tft.setTextFont(4);
-  drawCentered("Updating", 64, scr.text, 180);
-  tft.setTextFont(2);
-  drawCentered(subtitle, 96, scr.accent, 190);
-  // Progress bar outline (fill drawn by screenProgress).
-  tft.drawRoundRect(40, 128, 160, 14, 7, scr.muted);
+  strlcpy(scr.subtitle, subtitle, sizeof(scr.subtitle));
   scr.lastPct = -1;
+  screenDraw(true);
 }
 
 void screenProgress(int pct) {
   if (pct == scr.lastPct) return;
-  scr.lastPct = pct;
-  TFT_eSPI& tft = *scr.tft;
-  int w = 156 * pct / 100;
-  if (w > 0) tft.fillRoundRect(42, 130, w < 10 ? 10 : w, 10, 5, scr.accent);
-  char line[24];
-  snprintf(line, sizeof(line), "%d%%", pct);
-  tft.setTextFont(2);
-  drawCentered(line, 152, scr.text, 80);
-  drawCentered("keep it powered", 174, scr.muted, 170);
+  scr.pct = scr.lastPct = pct;
+  scr.error = false;
+  snprintf(scr.line1, sizeof(scr.line1), "%d%%", pct);
+  strlcpy(scr.line2, "Keep it powered", sizeof(scr.line2));
+  screenDraw(false);
 }
 
 void screenMessage(const char* line1, const char* line2, bool isError) {
-  TFT_eSPI& tft = *scr.tft;
-  tft.fillRect(20, 150, tft.width() - 40, 50, scr.bg);
-  tft.setTextFont(2);
-  drawCentered(line1, 152, isError ? scr.danger : scr.accent, 190);
-  if (line2 && line2[0]) drawCentered(line2, 174, scr.muted, 170);
+  strlcpy(scr.line1, line1, sizeof(scr.line1));
+  strlcpy(scr.line2, line2 ? line2 : "", sizeof(scr.line2));
+  scr.error = isError;
+  screenDraw(false);
 }
 
 // --- NVS marker ---------------------------------------------------------------
@@ -304,7 +293,7 @@ void downloadAndFlash(const char* url, const char* sha256, uint32_t size) {
   Serial.printf("OTA: %lu bytes written, sha256 OK — rebooting into new slot\n",
                 static_cast<unsigned long>(written));
   screenProgress(100);
-  screenMessage("Update complete", "restarting...", false);
+  screenMessage("Update complete", "Restarting", false);
   clearMarker();
   delay(1500);
   ESP.restart();
@@ -345,11 +334,6 @@ void ota::run(TFT_eSPI& tft) {
   esp_ota_mark_app_valid_cancel_rollback();
 
   scr.tft = &tft;
-  scr.bg = tft.color565(0x0B, 0x28, 0x58);
-  scr.text = tft.color565(0xF6, 0xFA, 0xFF);
-  scr.muted = tft.color565(0xE0, 0xEB, 0xF8);
-  scr.accent = tft.color565(0x8D, 0xC9, 0xF6);
-  scr.danger = tft.color565(0xF3, 0x6F, 0x7C);
   Serial.println("\nOTA mode: minimal bring-up (no BLE/LVGL/pet)");
 
   Preferences prefs;
@@ -366,7 +350,7 @@ void ota::run(TFT_eSPI& tft) {
   if (tries >= OTA_MAX_TRIES) {
     Serial.printf("OTA: %u failed attempts, dropping marker\n", tries);
     screenStatic(ver.c_str());
-    screenMessage("Update failed", "starting normally", true);
+    screenMessage("Update failed", "Starting normally", true);
     clearMarker();
     delay(ERROR_HOLD_MS);
     ESP.restart();

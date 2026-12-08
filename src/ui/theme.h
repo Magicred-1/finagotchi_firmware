@@ -1,81 +1,99 @@
 /*
-  theme.h — Finagotchi app design tokens applied to the LVGL UI layer.
+  theme.h — the landing page's look for the LVGL screens.
 
-  The watch-inspired palette pairs black/graphite surfaces with vivid accents.
-  Montserrat provides bold, glanceable type with the LVGL built-in fonts. The
-  display is a 240x240 ROUND panel: the corners are not visible, so critical
-  content must stay inside the inscribed circle (UI_SAFE margin).
+  Every screen is a scene from sky.h: a blue gradient with pixel clouds and a
+  white cloud floor. Controls are bubbles on top of it. The focused bubble
+  turns white and pops a little wider; the others stay see-through blue.
+
+  Text on the sky uses UI_COL_TEXT / UI_COL_MUTED. Text on white (the cloud
+  floor, focused bubbles, dialogs) uses UI_COL_INK / UI_COL_INK_MUTED.
+
+  The display is a 240x240 ROUND panel. At height y only
+  2 * sqrt(120^2 - (120 - y)^2) px are visible, e.g. 112 px at y 15 or 225.
 */
 
 #pragma once
 
 #include <lvgl.h>
+#include "../sky.h"
+#include "icons.h"
 
-// --- watch-style black, graphite and vivid system accents ---
-#define UI_COL_BG             lv_color_hex(0x000000)
-#define UI_COL_DEEP_BLUE      lv_color_hex(0x0A3A6E)
-#define UI_COL_BLUE           lv_color_hex(0x0A84FF)
-#define UI_COL_LIGHT_BLUE     lv_color_hex(0x64D2FF)
-#define UI_COL_FROST          lv_color_hex(0xC7E9FF)
-#define UI_COL_SURFACE        lv_color_hex(0x1C1C1E)
-#define UI_COL_DIALOG_DEEP    lv_color_hex(0x2C2C2E)
-#define UI_COL_BORDER         lv_color_hex(0x48484A)
-#define UI_COL_PRIMARY        lv_color_hex(0x0A84FF)
-#define UI_COL_PRIMARY_PRESSED lv_color_hex(0x409CFF)
-#define UI_COL_ON_PRIMARY     lv_color_hex(0xFFFFFF)
-#define UI_COL_REWARD         lv_color_hex(0xFFD60A)
-#define UI_COL_TEXT           lv_color_hex(0xF5F5F7)
-#define UI_COL_MUTED          lv_color_hex(0x98989F)
-#define UI_COL_EYEBROW        lv_color_hex(0x64D2FF)
-#define UI_COL_INK            lv_color_hex(0xF5F5F7)
-#define UI_COL_INK_MUTED      lv_color_hex(0x98989F)
-#define UI_COL_DANGER         lv_color_hex(0xFF453A)
-#define UI_COL_WARNING        lv_color_hex(0xFFD60A)
-#define UI_COL_SUCCESS        lv_color_hex(0x30D158)
+LV_FONT_DECLARE(dm_sans_12)
+LV_FONT_DECLARE(dm_sans_14)
+LV_FONT_DECLARE(dm_sans_16)
+LV_FONT_DECLARE(dm_sans_20)
+LV_FONT_DECLARE(dm_sans_28)
+LV_FONT_DECLARE(dm_sans_44)
 
-// --- radius tokens ---
-constexpr int32_t UI_RADIUS_CARD  = 18;
-constexpr int32_t UI_RADIUS_PILL  = 999;
-constexpr int32_t UI_RADIUS_SMALL = 10;
+// --- colors, from the website's stylesheet ---
+#define UI_COL_BG             lv_color_hex(0x0B2858)
+#define UI_COL_TEXT           lv_color_hex(0xF6FAFF)
+#define UI_COL_MUTED          lv_color_hex(0xD3E4F7)
+#define UI_COL_CLOUD          lv_color_hex(0xF6FAFF)
+#define UI_COL_INK            lv_color_hex(0x0B2858)
+#define UI_COL_INK_MUTED      lv_color_hex(0x46648F)
+#define UI_COL_PRIMARY        lv_color_hex(0x8DC9F6)
+#define UI_COL_ON_PRIMARY     lv_color_hex(0x102E55)
+#define UI_COL_REWARD         lv_color_hex(0xFFD98A)
+#define UI_COL_ON_REWARD      lv_color_hex(0x30240F)
+#define UI_COL_DANGER         lv_color_hex(0xF36F7C)
 
-// --- spacing scale (4 / 8 / 16 / 24) ---
-constexpr int32_t UI_SP1 = 4;
-constexpr int32_t UI_SP2 = 8;
-constexpr int32_t UI_SP3 = 16;
-constexpr int32_t UI_SP4 = 24;
+constexpr int32_t UI_RADIUS_CARD = 26;
+constexpr int32_t UI_RADIUS_PILL = LV_RADIUS_CIRCLE;
 
-// Safe margin inside the round display's inscribed circle.
-constexpr int32_t UI_SAFE = 20;
+void uiThemeInit();   // call after uiDisplayInit
 
-// Control-hint band: centered near y216, where the circle is ~140 px wide.
-constexpr int32_t UI_HINT_BOTTOM = 16;
-constexpr int32_t UI_HINT_W = 140;
+// --- scenes -------------------------------------------------------------------
 
-// Re-init the default theme with the app palette (call after uiDisplayInit).
-void uiThemeInit();
+// Turns a screen into a sky scene. Its small state is freed with the screen.
+void uiScene(lv_obj_t* scr, sky::Scene kind);
+void uiSceneKind(lv_obj_t* scr, sky::Scene kind);
 
-// Solid black screen, scrolling off (chrome is hand-placed).
-void uiThemeScreen(lv_obj_t* scr);
+// Position dots along the bezel: on the right for lists, at the top when the
+// middle of the screen is taken. `fill` lights every dot up to `current`.
+enum class UiDots : uint8_t { Right, Top };
+void uiSceneDots(lv_obj_t* scr, UiDots side, uint8_t count, uint8_t current,
+                 bool fill = false);
+void uiSceneDotsChase(lv_obj_t* scr, bool on);   // running light: waiting
 
-// Borderless graphite control surface.
-void uiThemeGlass(lv_obj_t* obj, bool active = true);
+// Control hint on the cloud floor. Both lines don't fit the round panel side
+// by side, so they take turns. `action` finishes "Push to ...".
+lv_obj_t* uiSceneHint(lv_obj_t* scr, const char* action, const char* back = "go back");
+void uiSceneHintText(lv_obj_t* scr, const char* first, const char* second);
+void uiSceneHintAction(lv_obj_t* scr, const char* action, const char* back = "go back");
 
-// Graphite card with a blue focus ring.
-void uiThemeCard(lv_obj_t* obj);
+// The live pet, at the same spot on every screen that shows it.
+constexpr int32_t UI_PET_X = 40;
+constexpr int32_t UI_PET_Y = 36;
+lv_obj_t* uiScenePet(lv_obj_t* scr);
 
-// Opaque graphite dialog surface.
-void uiThemeDialog(lv_obj_t* obj);
+void uiSceneFrame(float nowSec, bool asleep);   // pet frame, clouds, dots, hints
+void uiSceneRedraw();                           // the sky theme changed
 
-lv_obj_t* uiThemeLabel(lv_obj_t* parent, const lv_font_t* font, lv_color_t color);
+// --- widgets ------------------------------------------------------------------
 
-// Constrain dynamic text to its own layout region; wrap or ellipsize overflow.
-void uiThemeTextBounds(lv_obj_t* label, int32_t w, int32_t h, bool wrap = false);
+lv_obj_t* uiLabel(lv_obj_t* parent, const lv_font_t* font, lv_color_t color);
+// Fixed, centered box for text that changes; longer text ends in "...".
+lv_obj_t* uiLabelBox(lv_obj_t* parent, const lv_font_t* font, lv_color_t color,
+                     int32_t w, lv_text_align_t align = LV_TEXT_ALIGN_CENTER);
 
-// Short board-specific controls, inside the round panel's bottom safe band.
-lv_obj_t* uiThemeControlHint(lv_obj_t* parent, const char* action);
+lv_obj_t* uiBox(lv_obj_t* parent, int32_t w, int32_t h);   // bare container
+lv_obj_t* uiBubble(lv_obj_t* parent, int32_t w, int32_t h);
+void uiBubbleFocus(lv_obj_t* bubble, bool focused, bool animate = true);
+lv_obj_t* uiBubbleList(lv_obj_t* parent, int32_t w, int32_t h, int32_t gap);
+void uiCard(lv_obj_t* obj);                                // white dialog bubble
+lv_obj_t* uiButton(lv_obj_t* parent, const char* text, int32_t w);
+lv_obj_t* uiIcon(lv_obj_t* parent, const lv_image_dsc_t* icon);
 
-// Rounded actionable surface and short transform-only interaction feedback.
-void uiThemeButton(lv_obj_t* obj, bool primary = false);
-void uiThemePress(lv_obj_t* obj);
-void uiThemeFocusPop(lv_obj_t* obj);
-void uiThemeNudge(lv_obj_t* obj, int32_t distance);
+// A palm-sized pet: colored by life stage, with eyes that blink.
+lv_obj_t* uiBuddy(lv_obj_t* parent, int32_t size);
+void uiBuddyStage(lv_obj_t* buddy, uint8_t stage);
+
+// --- motion -------------------------------------------------------------------
+// Layer-free on purpose: transform_scale and object opacity make LVGL render
+// through an ARGB buffer (~33 KB for a menu row) that this heap never has, and
+// the object blinks out. Translate, size and color draw straight to the screen.
+
+void uiPopIn(lv_obj_t* obj, int32_t from = 14);   // springs up into place
+void uiPress(lv_obj_t* obj);                      // a small physical push
+void uiNudge(lv_obj_t* obj, int32_t distance);    // hop and return

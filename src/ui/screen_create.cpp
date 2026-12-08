@@ -1,43 +1,28 @@
 /*
-  screen_create.cpp — "+ New plan" WHEEL: pick token / amount / frequency
-  with vertical drums, like the app's wheel picker, fully standalone
-  (browsing and composing need no app connection; only the final send does,
-  which already degrades to a "connect the app" toast).
-
-  Paged flow (same launcher-list idiom as the menu screen):
-    TOKEN drum -> AMOUNT drum -> FREQUENCY drum -> SUMMARY/CREATE
-
-  Each drum is a vertical scrollable list of option rows (clip top/bottom,
-  slim light-blue scrollbar on the right edge, focused row = light-blue ring,
-  focused row auto-scrolls into view). A step label on top names the drum
-  ("TOKEN 1/3" ...); the right zone carries a muted info word with the
-  values picked so far ("SPYX", "SPYX  0.05 SOL").
+  screen_create.cpp — "New plan": token, amount and frequency, one list each,
+  then a summary. Composing works without the phone; only the final request
+  needs it (Actions.createPlan shows a "connect the app" toast otherwise).
 
   Interaction (breadboard buttons / crown — same semantics):
-    short / CW   = scroll to the next option (wraps at the end back to the
-                   first — the wheel spins both ways)
-    long / push  = confirm this drum and advance to the next page
-    summary view: short = back to edit (token drum), long = CREATE ->
-                  Actions.createPlan (offline: toast + stay; connected:
-                  dca:new: notify + toast + back to the portfolio)
-  Back-out rule: right-button short on the breadboard or crown long-push on
-  the PCB steps back one drum and exits from the token drum.
+    short / turn = next option (wraps; the crown also goes back)
+    long / push  = take this option and go to the next list
+    summary      = turning goes back to edit, confirm creates the plan
+  Back steps to the previous list and leaves from the first one.
 */
 
 #include "ui_internal.h"
 
 namespace {
 
-constexpr uint8_t PAGE_TOKEN = 0;
-constexpr uint8_t PAGE_AMOUNT = 1;
-constexpr uint8_t PAGE_FREQ = 2;
-constexpr uint8_t PAGE_SUMMARY = 3;
+enum Page : uint8_t { PAGE_TOKEN, PAGE_AMOUNT, PAGE_FREQ, PAGE_SUMMARY };
 
 const float AMOUNTS[] = { 0.01f, 0.05f, 0.1f, 0.25f };
 constexpr uint8_t AMOUNT_COUNT = 4;
-struct Freq { const char* name; uint32_t sec; char chip; };
+struct Freq { const char* name; const char* each; uint32_t sec; };
 const Freq FREQS[] = {
-  { "daily", 86400, 'D' }, { "weekly", 604800, 'W' }, { "monthly", 2592000, 'M' }
+  { "Daily", "every day", 86400 },
+  { "Weekly", "every week", 604800 },
+  { "Monthly", "every month", 2592000 },
 };
 constexpr uint8_t FREQ_COUNT = 3;
 
@@ -47,19 +32,23 @@ constexpr uint8_t MAX_OPTIONS = 13;   // == size of main's XSTOCK_MINTS table
 const char* const* tickers = FALLBACK_TICKERS;
 uint8_t tickerCount = 3;
 
+constexpr int32_t ROW_W = 180;
+constexpr int32_t ROW_H = 46;
+constexpr int32_t ROW_GAP = 4;
+constexpr int32_t ROW_PITCH = ROW_H + ROW_GAP;
+
 lv_obj_t* createScr;
-lv_obj_t* stepLabel;
-lv_obj_t* infoLabel;      // right zone: picked values so far
-lv_obj_t* list;           // drum list
+lv_obj_t* title;
+lv_obj_t* picked;                  // what's chosen so far
+lv_obj_t* list;
 lv_obj_t* opt[MAX_OPTIONS];
-lv_obj_t* optLogo[MAX_OPTIONS];    // lv_image (tokens with a logo)
-lv_obj_t* optMono[MAX_OPTIONS];    // monogram/glyph chip (fallback, $, D/W/M)
+lv_obj_t* optImage[MAX_OPTIONS];   // token logo or pixel icon
 lv_obj_t* optText[MAX_OPTIONS];
 
+lv_obj_t* summary;
 lv_obj_t* sumAmount;
 lv_obj_t* sumPlan;
-lv_obj_t* createRow;
-lv_obj_t* controlHint;
+lv_obj_t* createBtn;
 
 uint8_t page = PAGE_TOKEN;
 uint8_t optCount = 0;
@@ -67,61 +56,94 @@ uint8_t tokenIdx = 0, amountIdx = 1, freqIdx = 0;
 
 lv_obj_t* focused() { return lv_group_get_focused(g_ui.group); }
 
+uint8_t indexOf(lv_obj_t* obj) {
+  return static_cast<uint8_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(obj)));
+}
+
 void rowFocused(lv_event_t* e) {
   lv_obj_t* target = lv_event_get_target_obj(e);
-  lv_obj_scroll_to_view(target, LV_ANIM_ON);
-  uiThemeFocusPop(target);
+  uint8_t i = indexOf(target);
+  lv_obj_scroll_to_y(list, static_cast<int32_t>(i) * ROW_PITCH, LV_ANIM_ON);
+  lv_obj_set_style_text_color(optText[i], UI_COL_INK, 0);
+  uiBubbleFocus(target, true);
+  uiSceneDots(createScr, UiDots::Right, optCount, i);
 }
 
-// --- drums ---------------------------------------------------------------------
+void rowDefocused(lv_event_t* e) {
+  lv_obj_t* target = lv_event_get_target_obj(e);
+  lv_obj_set_style_text_color(optText[indexOf(target)], UI_COL_TEXT, 0);
+  uiBubbleFocus(target, false);
+}
 
-void infoFill() {
-  char buf[32] = "";
-  if (page == PAGE_AMOUNT) {
-    strlcpy(buf, tickers[tokenIdx], sizeof(buf));
-  } else if (page >= PAGE_FREQ) {
-    snprintf(buf, sizeof(buf), "%s " LV_SYMBOL_BULLET " %.4g SOL", tickers[tokenIdx],
-             static_cast<double>(AMOUNTS[amountIdx]));
+void fillOptions() {
+  for (uint8_t i = 0; i < MAX_OPTIONS; i++) {
+    lv_obj_set_hidden(opt[i], i >= optCount);
+    if (i >= optCount) continue;
+    const lv_image_dsc_t* image = &icon_calendar;
+    char buf[16];
+    if (page == PAGE_TOKEN) {
+      image = uiTokenLogoDsc(tickers[i]);
+      strlcpy(buf, tickers[i], sizeof(buf));
+    } else if (page == PAGE_AMOUNT) {
+      image = &icon_coins;
+      snprintf(buf, sizeof(buf), "%.4g SOL", static_cast<double>(AMOUNTS[i]));
+    } else {
+      strlcpy(buf, FREQS[i].name, sizeof(buf));
+    }
+    bool logo = page == PAGE_TOKEN && image;
+    if (!image) image = &icon_coins;         // a ticker we ship no logo for
+    lv_image_set_src(optImage[i], image);
+    lv_obj_set_style_radius(optImage[i], logo ? UI_TOKEN_LOGO / 2 : 0, 0);
+    lv_obj_align(optImage[i], LV_ALIGN_LEFT_MID, logo ? 15 : 21, 0);
+    lv_label_set_text(optText[i], buf);
   }
-  lv_label_set_text(infoLabel, buf);
-  lv_obj_set_hidden(infoLabel, page == PAGE_TOKEN);
+
+  uint8_t selected = page == PAGE_TOKEN ? tokenIdx
+                   : page == PAGE_AMOUNT ? amountIdx : freqIdx;
+  uiGroupSet(opt, optCount, false);
+  lv_group_focus_obj(opt[selected]);
+  lv_obj_update_layout(list);
+  lv_obj_scroll_to_y(list, static_cast<int32_t>(selected) * ROW_PITCH, LV_ANIM_OFF);
 }
 
-// Monogram chip fallback for tickers without a logo (same rule as the
-// portfolio cards).
-void chipMonogram(uint8_t i, const char* ticker) {
-  size_t tl = strlen(ticker);
-  char init[4] = { 0, 0, 0, 0 };
-  if (tl <= 3) strlcpy(init, ticker, sizeof(init));
-  else { init[0] = ticker[0]; init[1] = ticker[1]; }
-  lv_label_set_text(optMono[i], init);
-  lv_obj_set_hidden(optMono[i], false);
-  lv_obj_set_hidden(optLogo[i], true);
-}
+void showPage(uint8_t p) {
+  page = p;
+  bool done = page == PAGE_SUMMARY;
+  lv_obj_set_hidden(list, done);
+  lv_obj_set_hidden(summary, !done);
 
-// Chip shows a token logo when one exists, else a monogram/glyph.
-void chipSet(uint8_t i, const char* ticker, const char* glyph) {
-  const lv_image_dsc_t* logo = ticker ? uiTokenLogoDsc(ticker) : nullptr;
-  if (logo) {
-    lv_image_set_src(optLogo[i], logo);
-    lv_obj_set_hidden(optLogo[i], false);
-    lv_obj_set_hidden(optMono[i], true);
-  } else if (ticker) {
-    chipMonogram(i, ticker);
-  } else {
-    lv_label_set_text(optMono[i], glyph);
-    lv_obj_set_hidden(optMono[i], false);
-    lv_obj_set_hidden(optLogo[i], true);
+  static const char* const TITLES[] = { "Pick a token", "How much?", "How often?", "Your plan" };
+  lv_label_set_text(title, TITLES[page]);
+  char buf[40] = "";
+  if (page == PAGE_AMOUNT) strlcpy(buf, tickers[tokenIdx], sizeof(buf));
+  else if (page == PAGE_FREQ)
+    snprintf(buf, sizeof(buf), "%.4g SOL of %s", static_cast<double>(AMOUNTS[amountIdx]), tickers[tokenIdx]);
+  else if (page == PAGE_TOKEN) strlcpy(buf, "Step 1 of 3", sizeof(buf));
+  lv_label_set_text(picked, buf);
+
+  if (done) {
+    snprintf(buf, sizeof(buf), "%.4g SOL", static_cast<double>(AMOUNTS[amountIdx]));
+    lv_label_set_text(sumAmount, buf);
+    snprintf(buf, sizeof(buf), "of %s %s", tickers[tokenIdx], FREQS[freqIdx].each);
+    lv_label_set_text(sumPlan, buf);
+    uiSceneDots(createScr, UiDots::Right, 0, 0);
+    uiSceneHintAction(createScr, "create it");
+    uiGroupSet(&createBtn, 1, false);
+    uiPopIn(summary);
+    return;
   }
-}
 
-void showPage(uint8_t p);   // defined below (used by confirm/summary)
+  optCount = (page == PAGE_TOKEN) ? tickerCount
+           : (page == PAGE_AMOUNT) ? AMOUNT_COUNT : FREQ_COUNT;
+  uiSceneHintAction(createScr, "pick it");
+  fillOptions();
+}
 
 void confirmFocused() {
   lv_obj_t* f = focused();
   if (!f) return;
-  if (f == createRow) {          // SUMMARY: CREATE ->
-    uiThemePress(createRow);
+  uiPress(f);
+  if (f == createBtn) {
     if (g_ui.actions.createPlan &&
         g_ui.actions.createPlan(tickers[tokenIdx], AMOUNTS[amountIdx],
                                 FREQS[freqIdx].sec)) {
@@ -129,199 +151,55 @@ void confirmFocused() {
     }
     return;
   }
-  // Drum option: record the pick and advance to the next page.
-  uiThemePress(f);
-  uint8_t idx = static_cast<uint8_t>(
-      reinterpret_cast<intptr_t>(lv_obj_get_user_data(f)));
+  uint8_t idx = indexOf(f);
   if (page == PAGE_TOKEN) tokenIdx = idx;
   else if (page == PAGE_AMOUNT) amountIdx = idx;
   else if (page == PAGE_FREQ) freqIdx = idx;
   showPage(page + 1);
 }
 
-void buildDrum() {
+// The widgets are allocated on first show and freed on exit — eager creation
+// in ui::begin() exhausted the boot heap. The ticker array is owned by
+// main.cpp (static lifetime), so a rebuild always reflects it.
+void buildCreateScreen() {
+  createScr = lv_obj_create(nullptr);
+  uiScene(createScr, sky::Scene::LIST);
+
+  title = uiLabel(createScr, &dm_sans_16, UI_COL_TEXT);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 11);
+  picked = uiLabelBox(createScr, &dm_sans_12, UI_COL_MUTED, 150);
+  lv_obj_align(picked, LV_ALIGN_TOP_MID, 0, 32);
+
+  list = uiBubbleList(createScr, ROW_W + 8, 3 * ROW_H + 2 * ROW_GAP, ROW_GAP);
+  lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 51);
+  lv_obj_set_style_pad_ver(list, ROW_PITCH, 0);
   for (uint8_t i = 0; i < MAX_OPTIONS; i++) {
-    if (i < optCount) {
-      const char* text = "";
-      char buf[16];
-      switch (page) {
-        case PAGE_TOKEN:
-          text = tickers[i];
-          chipSet(i, tickers[i], nullptr);
-          break;
-        case PAGE_AMOUNT:
-          snprintf(buf, sizeof(buf), "%.4g SOL", static_cast<double>(AMOUNTS[i]));
-          text = buf;
-          chipSet(i, nullptr, "$");
-          break;
-        default: {   // PAGE_FREQ
-          text = FREQS[i].name;
-          char c[2] = { FREQS[i].chip, 0 };
-          chipSet(i, nullptr, c);
-          break;
-        }
-      }
-      lv_label_set_text(optText[i], text);
-      lv_obj_set_hidden(opt[i], false);
-    } else {
-      lv_obj_set_hidden(opt[i], true);
-    }
+    opt[i] = uiBubble(list, ROW_W, ROW_H);
+    lv_obj_set_user_data(opt[i], reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+    lv_obj_add_event_cb(opt[i], rowFocused, LV_EVENT_FOCUSED, nullptr);
+    lv_obj_add_event_cb(opt[i], rowDefocused, LV_EVENT_DEFOCUSED, nullptr);
+    optImage[i] = uiTokenLogo(opt[i]);
+    optText[i] = uiLabelBox(opt[i], &dm_sans_16, UI_COL_TEXT, 100, LV_TEXT_ALIGN_LEFT);
+    lv_obj_align(optText[i], LV_ALIGN_LEFT_MID, 62, 0);
   }
 
-  uiGroupSet(opt, optCount, false);
-  uint8_t selected = page == PAGE_TOKEN ? tokenIdx
-                   : page == PAGE_AMOUNT ? amountIdx : freqIdx;
-  lv_group_focus_obj(opt[selected]);
-  lv_obj_scroll_to_view(opt[selected], LV_ANIM_OFF);
-}
+  summary = uiBox(createScr, 196, 128);
+  uiCard(summary);
+  lv_obj_align(summary, LV_ALIGN_TOP_MID, 0, 56);
+  sumAmount = uiLabel(summary, &dm_sans_28, UI_COL_INK);
+  lv_obj_align(sumAmount, LV_ALIGN_TOP_MID, 0, 8);
+  sumPlan = uiLabelBox(summary, &dm_sans_14, UI_COL_INK_MUTED, 180);
+  lv_obj_align(sumPlan, LV_ALIGN_TOP_MID, 0, 44);
+  createBtn = uiButton(summary, "Create plan", 148);
+  lv_obj_align(createBtn, LV_ALIGN_BOTTOM_MID, 0, -12);
 
-void showPage(uint8_t p) {
-  page = p;
-  bool summary = (page == PAGE_SUMMARY);
-  lv_obj_set_hidden(list, summary);
-  lv_obj_set_hidden(sumAmount, !summary);
-  lv_obj_set_hidden(sumPlan, !summary);
-  lv_obj_set_hidden(createRow, !summary);
-#ifdef FINAGOTCHI_PCB_V1
-  lv_label_set_text(controlHint, summary ? "push create  " LV_SYMBOL_BULLET "  hold back"
-                                         : "push next  " LV_SYMBOL_BULLET "  hold back");
-#endif
-
-  static const char* STEPS[] = { "TOKEN  1/3", "AMOUNT  2/3", "FREQUENCY  3/3", "SUMMARY" };
-  lv_label_set_text(stepLabel, STEPS[page]);
-
-  if (summary) {
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%.4g SOL", static_cast<double>(AMOUNTS[amountIdx]));
-    lv_label_set_text(sumAmount, buf);
-    snprintf(buf, sizeof(buf), "%s " LV_SYMBOL_BULLET " %s", tickers[tokenIdx],
-             FREQS[freqIdx].name);
-    lv_label_set_text(sumPlan, buf);
-    lv_obj_set_hidden(infoLabel, true);
-    lv_obj_t* one[1] = { createRow };
-    uiGroupSet(one, 1, false);
-    return;
-  }
-
-  optCount = (page == PAGE_TOKEN) ? tickerCount
-           : (page == PAGE_AMOUNT) ? AMOUNT_COUNT : FREQ_COUNT;
-  infoFill();
-  buildDrum();
+  uiSceneHint(createScr, "pick it");
 }
 
 } // namespace
 
-// Internal builder: the widgets are allocated on first show (lazy) and
-// freed again on exit — eager creation in ui::begin() exhausted the boot
-// heap. The ticker array pointer is a cached file-static (owned by
-// main.cpp, static lifetime), so a rebuild always reflects it.
-lv_obj_t* buildCreateScreen() {
-  createScr = lv_obj_create(nullptr);
-  uiThemeScreen(createScr);
-
-  stepLabel = uiThemeLabel(createScr, &lv_font_montserrat_12, UI_COL_EYEBROW);
-  lv_obj_set_style_text_letter_space(stepLabel, 1, 0);
-  lv_obj_align(stepLabel, LV_ALIGN_TOP_MID, 0, 14);
-
-  // Picked-so-far line under the step title ("SPYX • 0.05 SOL"): centered,
-  // where the old right-edge column (40 px) truncated every ticker.
-  infoLabel = uiThemeLabel(createScr, &lv_font_montserrat_12, UI_COL_MUTED);
-  uiThemeTextBounds(infoLabel, 160, 16);
-  lv_obj_set_style_text_align(infoLabel, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(infoLabel, LV_ALIGN_TOP_MID, 0, 30);
-  lv_obj_set_hidden(infoLabel, true);
-
-  // --- drum list (launcher idiom: clip edges, slim accent scrollbar) ---
-  // Centered on the round panel; at its top/bottom edges (y 50 / 196) the
-  // visible chord is >= 188 px, wider than the 164 px rows.
-  list = lv_obj_create(createScr);
-  lv_obj_set_size(list, 180, 146);
-  lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 50);
-  lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(list, 0, 0);
-  lv_obj_set_style_pad_all(list, 2, 0);
-  lv_obj_set_style_pad_row(list, 8, 0);
-  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_scroll_dir(list, LV_DIR_VER);
-  lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-  lv_obj_set_style_bg_color(list, UI_COL_PRIMARY, LV_PART_SCROLLBAR);
-  lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_SCROLLBAR);
-  lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
-  lv_obj_set_style_radius(list, 2, LV_PART_SCROLLBAR);
-  lv_obj_set_style_pad_right(list, 6, 0);
-
-  for (uint8_t i = 0; i < MAX_OPTIONS; i++) {
-    opt[i] = lv_obj_create(list);
-    lv_obj_set_size(opt[i], 164, 40);
-    uiThemeGlass(opt[i], true);
-    lv_obj_set_style_radius(opt[i], UI_RADIUS_SMALL, 0);
-    lv_obj_set_style_bg_color(opt[i], UI_COL_SURFACE, LV_STATE_FOCUSED);
-    lv_obj_set_style_bg_opa(opt[i], LV_OPA_60, LV_STATE_FOCUSED);
-    lv_obj_set_style_border_width(opt[i], 2, LV_STATE_FOCUSED);
-    lv_obj_set_style_border_color(opt[i], UI_COL_PRIMARY, LV_STATE_FOCUSED);
-    lv_obj_set_style_border_opa(opt[i], LV_OPA_COVER, LV_STATE_FOCUSED);
-    lv_obj_set_clickable(opt[i], true);
-    lv_obj_set_user_data(opt[i], reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-    lv_obj_add_event_cb(opt[i], rowFocused, LV_EVENT_FOCUSED, nullptr);
-
-    // Token rows show the logo (scaled 48 -> 28) or a monogram/glyph chip —
-    // both direct children of the row. The old chip container cost one
-    // lv_obj per option row (13 rows) at lazy-build time, and the 48 px
-    // logo overflowed the 28 px chip it was centered in.
-    optLogo[i] = lv_image_create(opt[i]);
-    lv_obj_align(optLogo[i], LV_ALIGN_LEFT_MID, 6, 0);
-    lv_image_set_scale(optLogo[i], 149);   // 256 * 28 / 48
-
-    optMono[i] = uiThemeLabel(opt[i], &lv_font_montserrat_12, UI_COL_TEXT);
-    lv_obj_set_size(optMono[i], 28, 28);
-    lv_obj_align(optMono[i], LV_ALIGN_LEFT_MID, 6, 0);
-    lv_obj_set_style_radius(optMono[i], LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(optMono[i], UI_COL_SURFACE, 0);
-    lv_obj_set_style_bg_opa(optMono[i], LV_OPA_40, 0);
-    lv_obj_set_style_border_width(optMono[i], 1, 0);
-    lv_obj_set_style_border_color(optMono[i], UI_COL_BORDER, 0);
-    lv_obj_set_style_border_opa(optMono[i], LV_OPA_30, 0);
-    lv_obj_set_style_text_align(optMono[i], LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_pad_top(optMono[i], 7, 0);
-
-    optText[i] = uiThemeLabel(opt[i], &lv_font_montserrat_14, UI_COL_TEXT);
-    uiThemeTextBounds(optText[i], 112, 18);
-    lv_obj_align(optText[i], LV_ALIGN_LEFT_MID, 42, 0);
-  }
-
-  // --- summary view ---
-  sumAmount = uiThemeLabel(createScr, &lv_font_montserrat_28, UI_COL_TEXT);
-  lv_obj_align(sumAmount, LV_ALIGN_CENTER, 0, -36);
-  sumPlan = uiThemeLabel(createScr, &lv_font_montserrat_16, UI_COL_MUTED);
-  uiThemeTextBounds(sumPlan, 184, 20);
-  lv_obj_set_style_text_align(sumPlan, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(sumPlan, LV_ALIGN_CENTER, 0, -2);
-
-  createRow = lv_obj_create(createScr);
-  lv_obj_set_size(createRow, 150, 40);
-  lv_obj_align(createRow, LV_ALIGN_CENTER, 0, 44);
-  uiThemeButton(createRow, true);
-  lv_obj_set_style_bg_color(createRow, UI_COL_PRIMARY_PRESSED, LV_STATE_FOCUSED);
-  lv_obj_set_style_bg_opa(createRow, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_width(createRow, 3, LV_STATE_FOCUSED);
-  lv_obj_set_style_border_color(createRow, UI_COL_TEXT, LV_STATE_FOCUSED);
-  lv_obj_set_style_pad_all(createRow, 0, 0);
-  lv_obj_set_scrollable(createRow, false);
-  lv_obj_set_clickable(createRow, true);
-  lv_obj_add_event_cb(createRow, rowFocused, LV_EVENT_FOCUSED, nullptr);
-  lv_obj_t* crLabel = uiThemeLabel(createRow, &lv_font_montserrat_16, UI_COL_ON_PRIMARY);
-  lv_label_set_text(crLabel, "CREATE " LV_SYMBOL_RIGHT);
-  lv_obj_center(crLabel);
-
-  controlHint = uiThemeControlHint(createScr, "next");
-
-  return createScr;
-}
-
 void uiScreenCreateSetTickers(const char* const* list, uint8_t n) {
-  // Only caches — the builder reads this on first show. Safe to call
-  // before the screen exists.
+  // Only caches — the builder reads this on first show.
   if (!list || n == 0) return;
   tickers = list;
   tickerCount = n > MAX_OPTIONS ? MAX_OPTIONS : n;
@@ -331,12 +209,12 @@ void uiScreenCreateSetTickers(const char* const* list, uint8_t n) {
 void uiScreenCreateShow() {
   Serial.printf("Create: heap free before build %u\n", ESP.getFreeHeap());
   uiScreenDcaReleaseDetail();
-  // Free the portfolio's card column BEFORE building the drum: two full
+  // Free the portfolio's card column BEFORE building the lists: two full
   // screens never coexist (the shell stays up for the exit animation, then
   // auto_del takes it).
   bool freeDca = uiScreenDcaOnList();
   if (freeDca) uiScreenDcaShrinkList();
-  if (!createScr) g_ui.createScreen = buildCreateScreen();   // lazy build
+  if (!createScr) { buildCreateScreen(); g_ui.createScreen = createScr; }
   showPage(PAGE_TOKEN);
   lv_screen_load_anim(createScr, LV_SCR_LOAD_ANIM_MOVE_LEFT, 160, 0, freeDca);
   if (freeDca) uiScreenDcaListFreed();
@@ -351,21 +229,14 @@ void uiScreenCreateFreed() {
 }
 
 void uiScreenCreateShrink() {
-  // Free the drum/summary widgets but keep the screen shell: the portfolio
-  // rebuilds its card list underneath BEFORE this shell is auto-deleted by
-  // the return transition — the two full screens never coexist (heap peak
-  // discipline).
+  // Free the lists but keep the screen shell: the portfolio rebuilds BEFORE
+  // this shell is auto-deleted by the return transition, and the two full
+  // screens never coexist (heap peak discipline).
   if (!createScr) return;
-  lv_anim_delete(createRow, nullptr);
-  lv_obj_delete(list);          // drum incl. all option rows
-  lv_obj_delete(sumAmount);
-  lv_obj_delete(sumPlan);
-  lv_obj_delete(createRow);
-  lv_obj_delete(infoLabel);
-  lv_obj_delete(stepLabel);
-  list = nullptr;
-  infoLabel = stepLabel = sumAmount = sumPlan = createRow = nullptr;
   uiGroupSet(nullptr, 0, false);   // no dangling focused objects
+  lv_obj_delete(list);
+  lv_obj_delete(summary);
+  list = summary = sumAmount = sumPlan = createBtn = nullptr;
 }
 
 // Short press / crown CW = navigate.
@@ -376,19 +247,13 @@ void uiScreenCreateFocusAdvance() {
     return;
   }
   lv_obj_t* f = focused();
-  if (!f) {
-    uiGroupSet(opt, optCount, false);   // focuses the first option
-    lv_obj_scroll_to_view(opt[0], LV_ANIM_ON);
-    return;
-  }
-  // Next option, wrapping at the end back to the first (wheel behavior).
-  if (f == opt[optCount - 1]) lv_group_focus_obj(opt[0]);
+  // Wraps at the end back to the first (wheel behavior).
+  if (!f || f == opt[optCount - 1]) lv_group_focus_obj(opt[0]);
   else lv_group_focus_next(g_ui.group);
 }
 
-// Crown CCW (PCB v1) = previous option, wrapping at the top back to the
-// last (the wheel spins both ways). On the summary page it steps back a
-// drum instead, mirroring uiScreenCreateBack.
+// Crown CCW (PCB v1) = previous option, wrapping at the top back to the last.
+// On the summary it steps back one list instead, like uiScreenCreateBack.
 void uiScreenCreateFocusPrev() {
   if (!createScr) return;
   if (page == PAGE_SUMMARY) {
@@ -396,26 +261,18 @@ void uiScreenCreateFocusPrev() {
     return;
   }
   lv_obj_t* f = focused();
-  if (!f) {
-    uiGroupSet(opt, optCount, false);
-    lv_group_focus_obj(opt[optCount - 1]);
-    lv_obj_scroll_to_view(opt[optCount - 1], LV_ANIM_ON);
-    return;
-  }
-  if (f == opt[0]) lv_group_focus_obj(opt[optCount - 1]);
+  if (!f || f == opt[0]) lv_group_focus_obj(opt[optCount - 1]);
   else lv_group_focus_prev(g_ui.group);
 }
 
-// Long press / crown push = confirm drum / CREATE.
+// Long press / crown push = take the option / create the plan.
 void uiScreenCreateActivate(float nowSec) {
   if (!createScr) return;
   (void)nowSec;
   confirmFocused();
 }
 
-// Back (right button short / cancel) = back one step: summary -> frequency
-// -> amount -> token; on the token drum it leaves the wheel back to the
-// portfolio.
+// Back = one step back; from the first list it returns to the portfolio.
 void uiScreenCreateBack() {
   if (!createScr) return;
   if (page > PAGE_TOKEN) showPage(page - 1);
