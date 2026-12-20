@@ -201,8 +201,8 @@ Flow:
 
 `.github/workflows/release.yml`, on tag `fw-v*`:
 1. `pio run -e esp32-s3 -e esp32-s3-sim -e pcb-v1`, then
-   `PLATFORMIO_CORE_DIR=~/.platformio-c5 pio run -e pcb-v23` (the ESP32-C5
-   platform must not share a core dir with the S3 one)
+   `tools/pio-c5.sh run -e pcb-v23` (the ESP32-C5 platform gets its own core
+   dir and build dir, `.pio/build-c5`)
 2. Renames outputs `finagotchi-<env>-<version>.bin` (version read from
    `src/version.h`), adds the bootloader, partition table and `boot_app0.bin`
    for each hardware env, then computes SHA-256 (`SHA256SUMS.txt`)

@@ -53,9 +53,10 @@ jobs:
           # PCB V2.3 (ESP32-C5) builds on the pioarduino platform, which
           # installs packages under the same names as the S3 platform: keep
           # it in its own core dir so the two toolchains never overwrite
-          # each other.
+          # each other, and in its own build dir (.pio/build-c5), because
+          # PlatformIO wipes a shared build dir when the core dir changes.
           if [ "$STATUS" -eq 0 ]; then
-            PLATFORMIO_CORE_DIR="$HOME/.platformio-c5" pio run -e pcb-v23 >> build.log 2>&1
+            tools/pio-c5.sh run -e pcb-v23 >> build.log 2>&1
             STATUS=$?
           fi
           cat build.log
@@ -75,14 +76,15 @@ jobs:
           echo "Firmware version from src/version.h: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           mkdir -p release
+          out() { if [ "$1" = "pcb-v23" ]; then echo ".pio/build-c5/$1"; else echo ".pio/build/$1"; fi; }
           for ENV in esp32-s3 esp32-s3-sim pcb-v1 pcb-v23; do
-            cp ".pio/build/$ENV/firmware.bin" "release/finagotchi-$ENV-$VERSION.bin"
+            cp "$(out "$ENV")/firmware.bin" "release/finagotchi-$ENV-$VERSION.bin"
           done
           for ENV in esp32-s3 pcb-v1 pcb-v23; do
             CORE="$HOME/.platformio"
             if [ "$ENV" = "pcb-v23" ]; then CORE="$HOME/.platformio-c5"; fi
-            cp ".pio/build/$ENV/bootloader.bin" "release/finagotchi-$ENV-$VERSION-bootloader.bin"
-            cp ".pio/build/$ENV/partitions.bin" "release/finagotchi-$ENV-$VERSION-partitions.bin"
+            cp "$(out "$ENV")/bootloader.bin" "release/finagotchi-$ENV-$VERSION-bootloader.bin"
+            cp "$(out "$ENV")/partitions.bin" "release/finagotchi-$ENV-$VERSION-partitions.bin"
             cp "$CORE/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" "release/finagotchi-$ENV-$VERSION-boot_app0.bin"
           done
           cd release
@@ -103,7 +105,7 @@ jobs:
           ### Install
           - **USB:** https://finagotchi.app/firmware, or build it yourself:
             - PCB v1 / breadboard: `pio run -e <build> -t upload`
-            - PCB V2.3: `PLATFORMIO_CORE_DIR=~/.platformio-c5 pio run -e pcb-v23 -t upload`
+            - PCB V2.3: `tools/pio-c5.sh run -e pcb-v23 -t upload`
           - **Over the air:** devices update themselves once this version is published to the API (see below).
           - Devices still on the old `huge_app` partition table (any pre-OTA build) need one USB flash first. Every update after that is wireless.
 

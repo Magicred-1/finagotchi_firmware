@@ -9,13 +9,15 @@
 | `esp32-s3` | breadboard | ESP32-S3 DevKitC | Arduino-ESP32 2.x, Bluedroid |
 | `esp32-s3-sim` | Wokwi simulator | ESP32-S3 | never flashed to hardware |
 
-Build and flash PCB V2.3 in its own PlatformIO core dir (the C5 platform
-and the S3 platform install packages under the same names), with
-PlatformIO running on Python 3.10+:
+Build and flash PCB V2.3 through `tools/pio-c5.sh`, which gives it its own
+PlatformIO core dir (`~/.platformio-c5`; the C5 and S3 platforms install
+packages under the same names) and build dir (`.pio/build-c5`; PlatformIO
+wipes a shared one when the core dir changes). PlatformIO must run on
+Python 3.10+ (`PIO=/path/to/pio` picks one):
 
 ```sh
-PLATFORMIO_CORE_DIR=~/.platformio-c5 pio run -e pcb-v23 -t upload
-PLATFORMIO_CORE_DIR=~/.platformio-c5 pio device monitor -b 115200
+tools/pio-c5.sh run -e pcb-v23 -t upload
+tools/pio-c5.sh device monitor -b 115200
 ```
 
 Pins live in `src/board.h` (V2.3 values from the KiCad netlist). On V2.3
