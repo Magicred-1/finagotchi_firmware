@@ -323,6 +323,19 @@ void ui::setMenuWifi(const char* name) {
   uiScreenMenuSetWifi(name);
 }
 
+void ui::setWallet(const char* address) {
+  strlcpy(g_ui.wallet, address ? address : "", sizeof(g_ui.wallet));
+  if (!g_ui.ready) return;
+  uiScreenMenuRefresh();
+  uiScreenWalletRefresh();
+}
+
+void ui::setMuted(bool muted) {
+  g_ui.muted = muted;
+  if (!g_ui.ready) return;
+  uiScreenMenuRefresh();
+}
+
 void ui::setConnectStatus(const char* text) {
   if (!g_ui.ready) return;
   uiScreenConnectSetStatus(text);

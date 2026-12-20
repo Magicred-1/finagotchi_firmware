@@ -135,7 +135,7 @@ uint32_t           pairingStartedAt = 0;
 uint32_t           pairingStatusAt = 0;
 
 void startPairingWindow();
-void actionShippingSleep();
+void actionSetMuted(bool muted);
 
 const char* STAGE_NAMES[kPetStateCount] = { "egg", "coinling", "hodler", "whale" };
 uint8_t  subStage = 1;
@@ -161,6 +161,45 @@ bool     timeSynced = false;
 // (persisted as "srvlink" in NVS).
 bool     serverLinked = false;
 Preferences prefs;
+
+// One switch for buzzer + motor (menu "Sound"), NVS "fina"/"mute".
+bool     soundMuted = false;
+
+// Owner's Solana wallet for the Wallet screen (NVS "fina"/"wallet"). It is a
+// public address, never a key: it comes from the app (BLE wallet:<base58>) or
+// the cloud state sync, which knows the wallet the device token belongs to.
+char     ownerWallet[45] = "";
+
+// Base58 Solana address: 32-44 chars, no 0 O I l.
+bool walletValid(const char* a) {
+  static const char kB58[] = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const size_t n = strlen(a);
+  if (n < 32 || n > 44) return false;
+  for (size_t i = 0; i < n; i++)
+    if (!strchr(kB58, a[i]) || a[i] == 0) return false;
+  return true;
+}
+
+// Saves only on change, so repeated syncs never wear the flash.
+void storeWallet(const char* addr) {
+  if (strcmp(addr, ownerWallet) == 0) return;
+  strlcpy(ownerWallet, addr, sizeof(ownerWallet));
+  prefs.begin("fina", false);
+  if (ownerWallet[0]) prefs.putString("wallet", ownerWallet);
+  else prefs.remove("wallet");
+  prefs.end();
+  ui::setWallet(ownerWallet);
+  Serial.println(ownerWallet[0] ? "Wallet: address saved" : "Wallet: address cleared");
+}
+
+void actionSetMuted(bool muted) {
+  soundMuted = muted;
+  feedback::setMuted(muted);
+  prefs.begin("fina", false);
+  prefs.putBool("mute", muted);
+  prefs.end();
+  Serial.printf("Sound: %s\n", muted ? "muted" : "on");
+}
 
 // Wi-Fi credentials: config.h defaults, overridden by app-provisioned NVS
 // values (see the provisioning characteristic below).
@@ -453,6 +492,15 @@ void handleCommand(const char* cmd) {
   else if (strncmp(cmd, "name:", 5) == 0) {
     ui::setPetName(cmd + 5);
     Serial.println("BLE: pet name updated");
+  }
+  else if (strncmp(cmd, "wallet:", 7) == 0) {
+    const char* addr = cmd + 7;
+    if (strcmp(addr, "clear") == 0) addr = "";
+    if (*addr && !walletValid(addr)) {
+      Serial.println("BLE: wallet rejected (not a base58 Solana address)");
+      return;
+    }
+    storeWallet(addr);
   }
   else if (strncmp(cmd, "react:", 6) == 0) {
     const char* name = cmd + 6;
@@ -1085,10 +1133,8 @@ void pollSerial() {
       port->println("SER: provisioning...");
     } else if (strcmp(serBuf, "pair") == 0) {
       startPairingWindow();
-    } else if (strcmp(serBuf, "ship") == 0) {
-      actionShippingSleep();
     } else if (strcmp(serBuf, "help") == 0) {
-      port->println("SER: wifi:MySSID <enter>, then password; pair; ship");
+      port->println("SER: wifi:MySSID <enter>, then password; pair");
     } else {
       port->printf("SER: unknown command '%s' (try 'help')\n", serBuf);
     }
@@ -1930,6 +1976,9 @@ void loadStats() {
   pinSet = prefs.getBool("pinset", false);
   pinCode = prefs.getUShort("pin", 0);
   pinFails = prefs.getUChar("pinfail", 0);
+  soundMuted = prefs.getBool("mute", false);
+  prefs.getString("wallet", ownerWallet, sizeof(ownerWallet));
+  if (!walletValid(ownerWallet)) ownerWallet[0] = 0;
   prefs.end();
   if (pinSet) pinArmLockout();   // a reboot must not reset the guess budget
 }
@@ -2356,6 +2405,8 @@ struct CloudState {
 };
 CloudState     cloudStash = {};
 volatile bool  stateDirty = false;       // sync task -> loop task handoff
+char           cloudWallet[45] = "";     // "wallet" from /device/state
+volatile bool  walletDirty = false;
 portMUX_TYPE   stateMux = portMUX_INITIALIZER_UNLOCKED;
 bool           lastSyncOk = false;
 // Staleness guard (sync-task local, RAM-only): the server stamps every pet
@@ -2399,6 +2450,15 @@ int syncStateFromServer() {
   // apply-every-poll behavior; the guards below only engage when the field
   // is present (the production API always sends it).
   const bool hasUpd = strstr(body, "\"upd\":") != nullptr;
+  // The token's wallet rides along with every state reply (newer API only);
+  // it is handed over even when the pet state below is unchanged or empty.
+  char wallet[45] = "";
+  if (jsonString(body, "\"wallet\":", wallet, sizeof(wallet)) && walletValid(wallet)) {
+    portENTER_CRITICAL(&stateMux);
+    strlcpy(cloudWallet, wallet, sizeof(cloudWallet));
+    walletDirty = true;
+    portEXIT_CRITICAL(&stateMux);
+  }
   char moodName[12] = "";
   jsonString(body, "\"mood\":", moodName, sizeof(moodName));
   // The server stores the APP's mood labels, which diverge from the
@@ -2719,44 +2779,6 @@ void backlightSet(uint8_t duty) {
 #endif
 }
 
-void actionShippingSleep() {
-#ifdef FINAGOTCHI_PCB_V1
-  ui::showOverlay("Ship mode\nhold crown to wake", 2500);
-#else
-  ui::showOverlay("Ship mode\nhold left to wake", 2500);
-#endif
-  uint32_t showUntil = millis() + 800;
-  while (static_cast<int32_t>(millis() - showUntil) < 0) {
-    ui::pump();
-    delay(10);
-  }
-
-#if !defined(CONFIG_IDF_TARGET_ESP32C5)
-  esp_err_t wakeErr = esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(BOARD_CROWN_PUSH), 0);
-#else
-  // ESP32-C5: no ext0; ext1 on the LP GPIO crown push (GPIO4), wake on LOW.
-  esp_err_t wakeErr = esp_sleep_enable_ext1_wakeup_io(1ULL << BOARD_CROWN_PUSH,
-                                                      ESP_EXT1_WAKEUP_ANY_LOW);
-#endif
-  if (wakeErr != ESP_OK) {
-    Serial.printf("SHIP: wake setup failed: %s (%d)\n", esp_err_to_name(wakeErr), wakeErr);
-    ui::showOverlay("Sleep unavailable", 2500);
-    return;
-  }
-
-  feedback::stop();
-  pairingActive = false;
-  if (pServer) pServer->getAdvertising()->stop();
-  backlightSet(0);
-  ui::screenSleep();
-  Serial.printf("SHIP: deep sleep; GPIO%u LOW wakes into a 120 s pairing window\n", BOARD_CROWN_PUSH);
-#if !defined(TFT_BL)
-  Serial.println("SHIP: seven-pin display backlight remains powered by VCC");
-#endif
-  Serial.flush();
-  esp_deep_sleep_start();
-}
-
 void showBootStatus(const char* msg) {
   bootscreen::status(tft, msg);
 }
@@ -2807,9 +2829,6 @@ void setup() {
   delay(200);
   Serial.println("\nfinagotchi_firmware starting...");
   Serial.printf("BOOT: reset reason=%d\n", static_cast<int>(esp_reset_reason()));
-  const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
-  const bool shippingWake = wakeCause == ESP_SLEEP_WAKEUP_EXT0;
-  if (shippingWake) Serial.println("BOOT: crown/button wake from shipping sleep");
   Serial0.println("UART0 Wi-Fi diagnostics ready");
 
 #if DISPLAY_TEST_ONLY
@@ -2881,8 +2900,7 @@ void setup() {
 #if DISABLE_RECOVERY_CHECK
   bool wipeBonds = false;
 #else
-  // Waking with the crown held must not erase the owner's bonds or code.
-  bool wipeBonds = !shippingWake && ui::recoveryRequested();
+  bool wipeBonds = ui::recoveryRequested();
 #endif
   if (wipeBonds) {
     pinSet = false;
@@ -2939,7 +2957,7 @@ void setup() {
                           actionParentalLock, actionPinCheck, actionPinStore,
                           actionPinClear, actionCheckUpdate, actionOtaConfirmed,
                           actionOtaCancelled, actionPinLockoutMs,
-                          startPairingWindow, actionShippingSleep };
+                          startPairingWindow, actionSetMuted };
   ui::begin(&tft, &pet, actions);
   ui::setSubStage(subStage);
   ui::setLocked(pinSet);                     // parental gate (NVS "fina"/"pinset")
@@ -2963,6 +2981,9 @@ void setup() {
 
   setupBattery();
   feedback::begin();          // PCB v1: buzzer GPIO17 + haptic GPIO18 (no-op off-PCB)
+  feedback::setMuted(soundMuted);
+  ui::setMuted(soundMuted);
+  ui::setWallet(ownerWallet);
   nearbyBegin();
   startPairingWindow();
   Serial.printf("heap after UI: %u free, %u min-free\n",
@@ -3173,6 +3194,14 @@ void loop() {
   if (dcaNudgePending) {
     dcaNudgePending = false;
     applyDcaMoodNudge(nowSec);
+  }
+  if (walletDirty) {
+    char w[sizeof(cloudWallet)];
+    portENTER_CRITICAL(&stateMux);
+    memcpy(w, cloudWallet, sizeof(w));
+    walletDirty = false;
+    portEXIT_CRITICAL(&stateMux);
+    storeWallet(w);
   }
   if (stateDirty) {
     portENTER_CRITICAL(&stateMux);

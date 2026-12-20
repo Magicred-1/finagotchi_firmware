@@ -76,26 +76,18 @@ to confirm it, and long-push to escape. For recovery, **hold only the crown
 push for 4 seconds while the splash is visible** to erase BLE bonds and the
 parental code. SW1/GPIO7 can be disconnected.
 
-### Shipping sleep, wake, and pairing
+### Power and pairing
 
-- **Apps → Ship mode**, or the native-USB serial command `ship`, stops BLE
-  advertising, silences the buzzer/motor, puts the GC9A01 to sleep, and enters
-  ESP32 deep sleep. Hold the crown push (GPIO4, active-low) to wake. The
-  breadboard build instead wakes with its left button on the same GPIO.
-- A cold boot or shipping-sleep wake opens a **120-second** connectable pairing
-  window. Open **Apps → Wi-Fi** and push the crown to open another window;
-  `pair` over serial does the same. An existing app connection is not dropped
-  when time expires. Afterward, Nearby keeps using scannable non-connectable
+- There is no software ship mode. The V2.3 board powers off with its SW5
+  ON/OFF slide switch. On the v1 prototype, isolate the LiPo with a removable
+  insulating pull-tab or a battery-lead switch for storage and shipping.
+- A cold boot opens a **120-second** connectable pairing window. Open
+  **Apps → Wi-Fi** and push the crown to open another window; `pair` over
+  serial does the same. An existing app connection is not dropped when time
+  expires. Afterward, Nearby keeps using scannable non-connectable
   advertising, while saved Wi-Fi credentials reconnect normally.
-- Recovery is skipped for a crown wake from deep sleep, so holding the button
-  to wake does not erase bonds or the parental code. To invoke recovery
-  deliberately, hold the crown during a normal reset instead.
-- **This is not electrical power-off.** On the seven-pin display, the backlight
-  is tied directly to 3.3 V and remains powered even while the panel and ESP32
-  sleep. For prototypes shipped to customers, isolate the LiPo with a removable
-  battery insulating pull-tab (or a battery-lead switch). Do not describe Ship
-  mode as shelf-safe power-off or leave a connected battery in long-term
-  storage. Removing the pull-tab boots directly into the same pairing window.
+- **Apps → Sound** mutes the buzzer and the haptic motor together; the
+  setting survives a reboot.
 
 If the dial navigates the wrong way on the assembled board, flip
 `CROWN_INVERT` in `src/ui/input.cpp` (or swap the A/B wires) — quadrature

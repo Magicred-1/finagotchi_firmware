@@ -47,8 +47,10 @@ uint32_t stepEnd = 0;
 uint32_t motorPulseEnd = 0;
 uint32_t motorNextStart = 0;
 bool motorOn = false;
+bool isMuted = false;
 
 void play(const Step* pat, uint8_t motorMs) {
+  if (isMuted) return;
   active = pat;
   stepIdx = 0;
   stepEnd = 0;      // update() applies step 0 on the next loop pass
@@ -114,6 +116,13 @@ void stop() {
   digitalWrite(MOTOR_PIN, LOW);
 }
 
+void setMuted(bool m) {
+  isMuted = m;
+  if (m) stop();
+}
+
+bool muted() { return isMuted; }
+
 } // namespace feedback
 
 #else  // breadboard build: no buzzer/motor hardware — all no-ops
@@ -126,6 +135,8 @@ void confirm() {}
 void back() {}
 void chime() {}
 void stop() {}
+void setMuted(bool) {}
+bool muted() { return false; }
 } // namespace feedback
 
 #endif // FINAGOTCHI_PCB_V1

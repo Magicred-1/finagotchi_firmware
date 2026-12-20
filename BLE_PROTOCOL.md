@@ -32,7 +32,7 @@ pushes a fresh state snapshot.
 
 ### Two-minute connection window
 
-Every cold boot and every wake from shipping sleep opens a **120-second
+Every cold boot opens a **120-second
 connectable pairing window**. The Wi-Fi screen shows the remaining time.
 Opening **Apps → Wi-Fi**, pushing the crown on that screen, or sending the
 serial command `pair` starts a fresh window. No GATT payload changes are
@@ -290,6 +290,7 @@ truncated away.
 | `mood:<0-5>` | Blend to emotion (0.45 s ease) |
 | `item:<0-5>` | Equip collectible (instant) |
 | `bg:<name>` | Set the scene backdrop theme: `default` / `aurora` / `sunset` / `midnight` / `galaxy` / `gold` (mirrors the app's background picker). Optional — old apps never send it, unknown names are ignored; not persisted (the app is authoritative and can re-push on connect) |
+| `wallet:<base58>` / `wallet:clear` | The owner's public Solana address (32-44 base58 characters, never a key) for the Wallet screen. Persisted in NVS (`fina`/`wallet`) and written only when it changes; anything that is not base58 is ignored. The app sends it after every full sync and sends `wallet:clear` for a signed-out or demo account. Provisioned devices also take it from the cloud sync (`"wallet"` in `GET /device/state`) |
 | `look:<yaw>,<pitch>` | Steer gaze, degrees (yaw ±30, pitch ±25) |
 | `look:off` | Resume idle gaze wander |
 | `react:jump` / `spin` / `glow` / `dance` | Play a reaction animation |
@@ -352,10 +353,14 @@ returns to the previous drum with its selected option still focused.
 Confirm on **Create plan** sends `dca:new:`. Browsing and composing work fully
 standalone; only the final send needs the app.
 
-The **menu screen** is one scrollable list of eleven rows: **Feed**
-(`feed:req`), **Play**, **Nearby**, **Portfolio**, **Clothes**, **Mood**,
-**Units**, **Wi-Fi** (pairing + Android/iOS app-download QR prompt), **Update**,
-**Code lock**, and **Ship mode**. Each row keeps its name and current state in
+The **menu screen** is one scrollable list of twelve rows: **Feed**
+(`feed:req`), **Play**, **Nearby**, **Portfolio**, **Wallet** (the owner's
+address as a QR code; rotate or push flips the card to the address in full),
+**Clothes**, **Mood**, **Sound** (one switch that mutes the buzzer and the
+haptic motor together, saved in NVS `fina`/`mute`), **Units**, **Wi-Fi**
+(pairing + Android/iOS app-download QR prompt), **Update**, and **Code lock**.
+There is no ship mode: V2.3 boards have a hardware ON/OFF slide switch. Each
+row keeps its name and current state in
 separate bounded labels. Focused rows scroll into view and use a short spring
 animation; a footer shows the active board's controls. Confirm runs the focused
 row and back returns to the pet screen.

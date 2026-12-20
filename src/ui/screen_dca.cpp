@@ -577,7 +577,7 @@ void uiScreenPetShow() {
   if (detailSlot >= 0) detailSlot = -1;
   uiGroupSet(nullptr, 0, false);   // the pet screen has no focusables
   // Lazy screens (menu / create / portfolio / lock / ota / connect / nearby /
-  // style picker / games) free on exit.
+  // style picker / games / wallet) free on exit.
   bool freeMenu = g_ui.menuScreen && lv_screen_active() == g_ui.menuScreen;
   bool freeCreate = g_ui.createScreen && lv_screen_active() == g_ui.createScreen;
   bool freeDca = listScr && lv_screen_active() == listScr;
@@ -587,9 +587,11 @@ void uiScreenPetShow() {
   bool freeNearby = g_ui.nearbyScreen && lv_screen_active() == g_ui.nearbyScreen;
   bool freeStyle = g_ui.styleScreen && lv_screen_active() == g_ui.styleScreen;
   bool freeGames = g_ui.gamesScreen && lv_screen_active() == g_ui.gamesScreen;
+  bool freeWallet = g_ui.walletScreen && lv_screen_active() == g_ui.walletScreen;
   lv_screen_load_anim(g_ui.petScreen, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 160, 0,
                       freeMenu || freeCreate || freeDca || freeLock ||
-                      freeOta || freeConnect || freeNearby || freeStyle || freeGames);
+                      freeOta || freeConnect || freeNearby || freeStyle || freeGames ||
+                      freeWallet);
   if (freeMenu) uiScreenMenuFreed();
   if (freeCreate) uiScreenCreateFreed();
   if (freeDca) uiScreenDcaListFreed();
@@ -599,6 +601,7 @@ void uiScreenPetShow() {
   if (freeNearby) uiScreenNearbyFreed();
   if (freeStyle) uiScreenStyleFreed();
   if (freeGames) uiScreenGamesFreed();
+  if (freeWallet) uiScreenWalletFreed();
 }
 
 void uiScreenDcaPlansChanged() {

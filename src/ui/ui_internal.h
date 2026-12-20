@@ -27,6 +27,7 @@ struct UiState {
   lv_obj_t*   nearbyScreen = nullptr;
   lv_obj_t*   styleScreen = nullptr;
   lv_obj_t*   gamesScreen = nullptr;
+  lv_obj_t*   walletScreen = nullptr;
   lv_group_t* group = nullptr;
   bool        locked = false;      // parental gate: pet screen only until unlocked
 
@@ -38,6 +39,8 @@ struct UiState {
   uint32_t epoch = 0;          // wall clock; 0 = never synced
   float    solUsd = 0.0f;      // SOL/USD; <= 0 = unknown
   bool     amountInSol = false; // menu "Units" row toggles USD/SOL
+  char     wallet[45] = "";     // owner's Solana address; "" = not linked
+  bool     muted = false;       // buzzer + motor off (menu "Sound")
 };
 extern UiState g_ui;
 
@@ -126,6 +129,7 @@ void uiScreenMenuSetMood(const char* name);
 void uiScreenMenuSetBackdrop(const char* name);
 void uiScreenMenuSetLock(const char* name);
 void uiScreenMenuSetWifi(const char* name);
+void uiScreenMenuRefresh();              // wallet / sound state changed
 
 // Back/cancel from the menu: the list is flat (no pages), so it always
 // exits to the pet screen.
@@ -162,6 +166,13 @@ void uiScreenConnectToggle();            // switch the iOS/Android tab
 void uiScreenConnectSetStatus(const char* text);  // cached provisioning state
 
 // screen_nearby.cpp — BLE proximity radar, lazy build + free.
+// screen_wallet.cpp — the owner's address as a QR code and in full.
+void uiScreenWalletShow();
+void uiScreenWalletFreed();
+bool uiScreenWalletActive();
+void uiScreenWalletFlip();               // crown / push: QR <-> full address
+void uiScreenWalletRefresh();            // the address changed
+
 void uiScreenNearbyShow();
 void uiScreenNearbyFreed();
 bool uiScreenNearbyActive();

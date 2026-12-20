@@ -38,7 +38,7 @@ struct Actions {
   void (*otaCancel)();                  // OTA confirm screen: cancel (BLE status)
   uint32_t (*pinLockoutMs)();           // lock screen: ms left in a wrong-code lockout
   void (*startPairing)();               // Wi-Fi row / push: 2-minute pairing window
-  void (*shippingSleep)();              // menu "Ship mode": deep sleep, GPIO4 wake
+  void (*setMuted)(bool muted);         // menu "Sound" switch: buzzer + motor, persisted
 };
 
 void begin(TFT_eSPI* tft, FinagotchiPet* pet, const Actions& actions);
@@ -78,6 +78,12 @@ void enqueueToast(const char* text);
 void enqueueRewardToast(const char* text);
 // The pet reached a new one of the 12 stages.
 void celebrateStage(uint8_t subStage);
+
+// Owner's Solana wallet (base58) for the Wallet screen; "" = not linked yet.
+// Comes from the app (BLE wallet:) or the cloud state sync; main.cpp persists it.
+void setWallet(const char* address);
+// Sound switch state as main.cpp loaded it (the menu shows it).
+void setMuted(bool muted);
 
 // Menu screen row labels (main.cpp keeps them in sync from blePushState).
 void setMenuAccessory(const char* name);

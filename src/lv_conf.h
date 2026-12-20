@@ -55,5 +55,6 @@
 #define LV_USE_ARC     1
 #define LV_USE_SPINNER 1
 #define LV_USE_BUTTON  1
+#define LV_USE_QRCODE  1   /* wallet screen: 1-bit QR buffer */
 
 #endif /* LV_CONF_H */

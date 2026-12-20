@@ -143,19 +143,45 @@ NOYYYNNYYYON
 NOOOOOOOOOON
 .NNNNNNNNNN.
 ............""",
-    "moon": """
-....NNNN....
-..NNPPNN....
-.NPPPN......
-.NPPN....N..
-NPPPN...NYN.
-NPPPN....N..
-NPPPPN......
-NPPPPPNNNNN.
-.NPPPPPPPPN.
-.NPPPPPPPN..
-..NNPPPNN...
-....NNN.....""",
+    "wallet": """
+............
+..NNNNNNNN..
+.NYYYYYYYYN.
+NOOOOOOOOOON
+NOOOOOONNNNN
+NOOOOOONWWYN
+NOOOOOONWYYN
+NOOOOOOONNNN
+NOKOOOOOOOON
+NOOOOOOOOOON
+.NNNNNNNNNN.
+............""",
+    "sound": """
+............
+.....N......
+....NBN..C..
+...NBBN...C.
+NNNBBBN.C..C
+NWWBBBN..C.C
+NWWBBBN..C.C
+NNNBBBN.C..C
+...NBBN...C.
+....NBN..C..
+.....N......
+............""",
+    "mute": """
+............
+.....N......
+....NBN.....
+...NBBN.....
+NNNBBBN.R..R
+NWWBBBN..RR.
+NWWBBBN..RR.
+NNNBBBN.R..R
+...NBBN.....
+....NBN.....
+.....N......
+............""",
     "bolt": """
 .....NNNNN..
 ....NYYYN...

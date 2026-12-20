@@ -130,6 +130,7 @@ void onNavShort() {
   // connect QR prompt: navigate switches the iOS/Android tab
   if (uiScreenConnectActive()) { uiScreenConnectToggle(); return; }
   if (uiScreenNearbyActive()) { uiScreenNearbyFocusAdvance(); return; }
+  if (uiScreenWalletActive()) { uiScreenWalletFlip(); return; }
   lv_obj_t* act = lv_screen_active();
   if (uiScreenDcaDetailOpen()) {
     return;
@@ -172,6 +173,7 @@ void onConfirm(float nowSec) {
     return;
   }
   if (uiScreenNearbyActive()) { uiScreenNearbyActivate(); return; }
+  if (uiScreenWalletActive()) { uiScreenWalletFlip(); return; }
   lv_obj_t* act = lv_screen_active();
   Serial.println("ACTION confirm");
   if (uiScreenDcaDetailOpen()) {
@@ -208,6 +210,11 @@ void onBack() {
   if (uiScreenNearbyActive()) {
     uiScreenMenuShow();
     Serial.println("BACK: menu (nearby)");
+    return;
+  }
+  if (uiScreenWalletActive()) {
+    uiScreenMenuShow();
+    Serial.println("BACK: menu (wallet)");
     return;
   }
   if (uiScreenConnectActive()) {
@@ -252,6 +259,7 @@ void onNavPrev() {
   // connect QR prompt: either direction toggles the iOS/Android tab
   if (uiScreenConnectActive()) { uiScreenConnectToggle(); return; }
   if (uiScreenNearbyActive()) { uiScreenNearbyFocusPrev(); return; }
+  if (uiScreenWalletActive()) { uiScreenWalletFlip(); return; }
   if (uiScreenDcaDetailOpen()) return;
   lv_obj_t* act = lv_screen_active();
   if (act == g_ui.petScreen) {

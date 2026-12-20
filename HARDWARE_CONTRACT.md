@@ -37,7 +37,7 @@ only — requires an encrypted/bonded link):
 Exactly one `\n` separator, no trailing newline. The write is rejected by
 the BLE stack unless the link is bonded/encrypted — pair first.
 
-**Connection-window behavior:** cold boot and shipping-sleep wake allow GATT
+**Connection-window behavior:** cold boot allows GATT
 connections for 120 seconds. Apps → Wi-Fi, crown-push on that screen, or the
 serial `pair` command opens another window. Expiry never drops an established
 app link. With Nearby enabled, later advertisements remain scannable for peers

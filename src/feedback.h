@@ -15,7 +15,12 @@ void click();     // crown detent tick: 4 kHz blip + short PWM motor tap
 void confirm();   // crown push / action: mid beep + tap
 void back();      // crown long-push or optional cancel switch: low short blip
 void chime();     // boot/wake: two-tone up-chime + tap
-void stop();      // shipping sleep: silence both outputs and drive them LOW
+void stop();      // silence both outputs and drive them LOW
+
+// One switch for buzzer + motor (menu "Sound" row; main.cpp persists it).
+// Muted: every pattern above is a no-op and anything playing stops.
+void setMuted(bool muted);
+bool muted();
 // Motor taps use 80% PWM and cannot restart within the 120 ms rest period.
 
 } // namespace feedback

@@ -21,8 +21,8 @@ tools/pio-c5.sh device monitor -b 115200
 ```
 
 Pins live in `src/board.h` (V2.3 values from the KiCad netlist). On V2.3
-the BOOT button is Back (there is no separate cancel switch), and the crown
-push (GPIO4) wakes the board from ship mode. On the C5 the BLE stack is
+the BOOT button is Back (there is no separate cancel switch), and the SW5
+slide switch powers the board on and off (there is no software ship mode). On the C5 the BLE stack is
 NimBLE: the pairing requirement is set with the `*_AUTHEN` characteristic
 properties, because NimBLE ignores `setAccessPermissions()`.
 
