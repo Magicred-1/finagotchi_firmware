@@ -15,6 +15,7 @@
 */
 
 #include "feedback.h"
+#include "board.h"
 
 #ifdef FINAGOTCHI_PCB_V1
 
@@ -22,10 +23,10 @@
 
 namespace {
 
-constexpr uint8_t BUZZER_PIN = 17;   // Q1 base (piezo low side)
-constexpr uint8_t MOTOR_PIN  = 18;   // Q2 gate (motor low side)
-constexpr uint8_t BUZZ_CH    = 0;
-constexpr uint8_t MOTOR_CH   = 2;   // timer 1; channels 0/1 share the buzzer timer
+constexpr uint8_t BUZZER_PIN = BOARD_BUZZER;   // piezo driver (v1: Q1 base, GPIO17)
+constexpr uint8_t MOTOR_PIN  = BOARD_MOTOR;    // motor driver (v1: Q2 gate, GPIO18)
+constexpr uint8_t BUZZ_CH    = PWM_CH_BUZZER;
+constexpr uint8_t MOTOR_CH   = PWM_CH_MOTOR;   // timer 1; channels 0/1 share the buzzer timer
 constexpr int     BUZZ_RES   = 10;
 constexpr int     MOTOR_RES  = 8;
 constexpr uint32_t MOTOR_FREQ = 20000;
@@ -54,15 +55,15 @@ void play(const Step* pat, uint8_t motorMs) {
 
   uint32_t now = millis();
   if (!motorMs || motorOn || static_cast<int32_t>(now - motorNextStart) < 0) return;
-  ledcWrite(MOTOR_CH, MOTOR_DUTY);
+  fgPwmWrite(MOTOR_PIN, MOTOR_CH, MOTOR_DUTY);
   motorOn = true;
   motorPulseEnd = now + motorMs;
   motorNextStart = motorPulseEnd + MOTOR_REST_MS;
 }
 
 void applyStep(const Step& s) {
-  if (s.freq) ledcWriteTone(BUZZ_CH, s.freq);   // 50% square at freq
-  else        ledcWrite(BUZZ_CH, 0);            // silent
+  if (s.freq) fgPwmTone(BUZZER_PIN, BUZZ_CH, s.freq);   // 50% square at freq
+  else        fgPwmWrite(BUZZER_PIN, BUZZ_CH, 0);            // silent
 }
 
 } // namespace
@@ -72,26 +73,25 @@ namespace feedback {
 void begin() {
   pinMode(MOTOR_PIN, OUTPUT);
   digitalWrite(MOTOR_PIN, LOW);
-  ledcSetup(MOTOR_CH, MOTOR_FREQ, MOTOR_RES);
-  ledcAttachPin(MOTOR_PIN, MOTOR_CH);
-  ledcWrite(MOTOR_CH, 0);
-  ledcSetup(BUZZ_CH, 4000, BUZZ_RES);
-  ledcAttachPin(BUZZER_PIN, BUZZ_CH);
-  ledcWrite(BUZZ_CH, 0);
-  Serial.println("Feedback: buzzer GPIO17 + haptic GPIO18 (80% PWM, 120 ms rest)");
+  fgPwmAttach(MOTOR_PIN, MOTOR_CH, MOTOR_FREQ, MOTOR_RES);
+  fgPwmWrite(MOTOR_PIN, MOTOR_CH, 0);
+  fgPwmAttach(BUZZER_PIN, BUZZ_CH, 4000, BUZZ_RES);
+  fgPwmWrite(BUZZER_PIN, BUZZ_CH, 0);
+  Serial.printf("Feedback: buzzer GPIO%u + haptic GPIO%u (80%% PWM, 120 ms rest)\n",
+                BUZZER_PIN, MOTOR_PIN);
 }
 
 void update() {
   uint32_t now = millis();
   if (motorOn && static_cast<int32_t>(now - motorPulseEnd) >= 0) {
-    ledcWrite(MOTOR_CH, 0);
+    fgPwmWrite(MOTOR_PIN, MOTOR_CH, 0);
     motorOn = false;
   }
 
   if (!active || now < stepEnd) return;
   const Step& s = active[stepIdx];
   if (s.ms == 0) {
-    ledcWrite(BUZZ_CH, 0);
+    fgPwmWrite(BUZZER_PIN, BUZZ_CH, 0);
     active = nullptr;
     return;
   }
@@ -108,8 +108,8 @@ void chime()   { play(PAT_CHIME, 50); }
 void stop() {
   active = nullptr;
   motorOn = false;
-  ledcWrite(BUZZ_CH, 0);
-  ledcWrite(MOTOR_CH, 0);
+  fgPwmWrite(BUZZER_PIN, BUZZ_CH, 0);
+  fgPwmWrite(MOTOR_PIN, MOTOR_CH, 0);
   digitalWrite(BUZZER_PIN, LOW);
   digitalWrite(MOTOR_PIN, LOW);
 }

@@ -37,6 +37,9 @@
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLE2902.h>
+#if defined(CONFIG_NIMBLE_ENABLED)
+#include <host/ble_store.h>   // ble_store_clear(): NimBLE bond erase
+#endif
 #include <WiFi.h>
 #include <esp_wifi.h>   // esp_wifi_set_country (channels 12-13 domain)
 #include <WiFiClientSecure.h>
@@ -62,6 +65,7 @@
 #include "ota.h"
 #include "pet.h"
 #include "feedback.h"
+#include "board.h"
 #include "nearby.h"
 #include "ui/ui.h"
 
@@ -706,13 +710,13 @@ bool cmdPending() { return cmdHead != cmdTail; }
 
 class CmdCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) override {
-    std::string v = c->getValue();
-    if (v.empty()) return;
+    const auto v = c->getValue();   // std::string (core 2) or String (core 3)
+    if (v.length() == 0) return;
     portENTER_CRITICAL(&cmdMux);
     if (static_cast<uint8_t>(cmdHead - cmdTail) < CMD_SLOTS) {
       uint8_t slot = cmdHead % CMD_SLOTS;
-      size_t n = v.size() < CMD_SLOT_LEN - 1 ? v.size() : CMD_SLOT_LEN - 1;
-      memcpy(cmdQueue[slot], v.data(), n);
+      size_t n = v.length() < CMD_SLOT_LEN - 1 ? v.length() : CMD_SLOT_LEN - 1;
+      memcpy(cmdQueue[slot], v.c_str(), n);
       cmdQueue[slot][n] = 0;
       cmdQueueLen[slot] = static_cast<uint16_t>(n);
       cmdHead++;
@@ -802,6 +806,22 @@ class SecCallbacks : public BLESecurityCallbacks {
                   static_cast<unsigned long>(pin));
     return false;
   }
+#if defined(CONFIG_NIMBLE_ENABLED)
+  // NimBLE (ESP32-C5 / core 3): the descriptor carries the resulting link
+  // security. Only an authenticated (passkey/MITM) link counts as paired —
+  // the GATT *_AUTHEN flags already refuse anything weaker.
+  void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
+    passkeyPending = false;
+    const bool ok = desc && desc->sec_state.encrypted && desc->sec_state.authenticated;
+    Serial.printf("BLE pairing %s (encrypted=%d, authenticated=%d, bonded=%d, key_size=%d)\n",
+                  ok ? "OK" : "FAILED",
+                  desc ? desc->sec_state.encrypted : 0,
+                  desc ? desc->sec_state.authenticated : 0,
+                  desc ? desc->sec_state.bonded : 0,
+                  desc ? desc->sec_state.key_size : 0);
+    if (ok) authPushPending = true;   // loop task pushes the snapshot
+  }
+#else
   void onAuthenticationComplete(esp_ble_auth_cmpl_t cmpl) override {
     passkeyPending = false;
     // Log the negotiated auth mode so a capture proves MITM passkey pairing
@@ -821,11 +841,16 @@ class SecCallbacks : public BLESecurityCallbacks {
       authPushPending = true;
     }
   }
+#endif
 };
 
 // Erase every BLE bond Bluedroid persists in NVS. Call right after
 // BLEDevice::init() when the boot chord (both buttons held) fired.
 void eraseBleBonds() {
+#if defined(CONFIG_NIMBLE_ENABLED)
+  int rc = ble_store_clear();   // NimBLE keeps bonds (our + peer keys, CCCDs) in NVS
+  Serial.printf("BLE: erased all bonds (rc=%d)\n", rc);
+#else
   int num = esp_ble_get_bond_device_num();
   Serial.printf("BLE: %d bonded device(s) in NVS\n", num);
   if (num <= 0) return;
@@ -840,6 +865,7 @@ void eraseBleBonds() {
     Serial.printf("BLE: erased %d bond(s)\n", count);
   }
   free(list);
+#endif
 }
 
 // Writes are stashed and processed on the loop task (see cmdQueue above).
@@ -851,12 +877,12 @@ portMUX_TYPE provMux = portMUX_INITIALIZER_UNLOCKED;
 
 class ProvCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) override {
-    std::string v = c->getValue();
-    if (v.empty()) return;
+    const auto v = c->getValue();   // std::string (core 2) or String (core 3)
+    if (v.length() == 0) return;
     portENTER_CRITICAL(&provMux);
     if (!provPending) {
-      size_t n = v.size() < sizeof(provBuf) - 1 ? v.size() : sizeof(provBuf) - 1;
-      memcpy(provBuf, v.data(), n);
+      size_t n = v.length() < sizeof(provBuf) - 1 ? v.length() : sizeof(provBuf) - 1;
+      memcpy(provBuf, v.c_str(), n);
       provBuf[n] = 0;
       provLen = n;
       provPending = true;
@@ -1075,10 +1101,17 @@ void pollSerial() {
 void applyBleAdvertisingState() {
   if (kNoRadioDemo || !pServer) return;
   BLEAdvertising* advertising = pServer->getAdvertising();
+#if defined(CONFIG_NIMBLE_ENABLED)
+  constexpr auto kAdvConnectable = BLE_GAP_CONN_MODE_UND;   // = ADV_IND
+  constexpr auto kAdvScannable = BLE_GAP_CONN_MODE_NON;     // + scan response = ADV_SCAN_IND
+#else
+  constexpr auto kAdvConnectable = ADV_TYPE_IND;
+  constexpr auto kAdvScannable = ADV_TYPE_SCAN_IND;
+#endif
   if (pairingActive) {
-    advertising->setAdvertisementType(ADV_TYPE_IND);
+    advertising->setAdvertisementType(kAdvConnectable);
   } else if (nearbyRadioEnabled()) {
-    advertising->setAdvertisementType(ADV_TYPE_SCAN_IND);
+    advertising->setAdvertisementType(kAdvScannable);
   } else {
     advertising->stop();
     return;
@@ -1138,6 +1171,15 @@ class SrvCallbacks : public BLEServerCallbacks {
     linkUiPending = true;
     Serial.println("App connected (demo paused).");
   }
+#if defined(CONFIG_NIMBLE_ENABLED)
+  void onConnect(BLEServer* s, ble_gap_conn_desc* desc) override {
+    appConnected = true;
+    linkUiPending = true;
+    Serial.println("App connected (demo paused).");
+    // Same 30-50 ms interval / 5 s supervision request as the Bluedroid path.
+    if (desc) s->updateConnParams(desc->conn_handle, 24, 40, 0, 500);
+  }
+#else
   void onConnect(BLEServer* s, esp_ble_gatts_cb_param_t* param) override {
     // Idle disconnects: with no device-side preference, the phone's initial
     // conn params can pair a slow interval with a tight supervision timeout,
@@ -1146,6 +1188,7 @@ class SrvCallbacks : public BLEServerCallbacks {
     // (units: interval in 1.25 ms, timeout in 10 ms)
     s->updateConnParams(param->connect.remote_bda, 24, 40, 0, 500);
   }
+#endif
   void onDisconnect(BLEServer*) override {
     appConnected = false;
     linkUiPending = true;     // loop: spinner, status, clearLook
@@ -1165,10 +1208,10 @@ void setupBLE(bool wipeBonds) {
 #endif
 #if SHOW_RESET_REASON
   analogReadResolution(12);
-  analogSetPinAttenuation(5, ADC_11db);
+  analogSetPinAttenuation(BOARD_BATTERY_ADC, ADC_11db);
   uint32_t adcMv = 0;
   for (int i = 0; i < 8; i++) {
-    adcMv += analogReadMilliVolts(5);
+    adcMv += analogReadMilliVolts(BOARD_BATTERY_ADC);
     delay(5);
   }
   Serial.printf("Supply before BLE: VBAT=%.2f V (below 2.50 V means USB-only)\n",
@@ -1220,6 +1263,11 @@ void setupBLE(bool wipeBonds) {
   // Just Works/Numeric Comparison and NO passkey is ever generated — with
   // MITM our DisplayOnly side (ESP_IO_CAP_OUT) gets ESP_GAP_BLE_PASSKEY_NOTIF
   // (the code to show) and the phone its system passkey-entry dialog.
+#if defined(CONFIG_NIMBLE_ENABLED)
+  // Fresh random 6-digit passkey for every pairing (never the static default).
+  BLESecurity::setPassKey(false);
+  BLESecurity::regenPassKeyOnConnect(true);
+#endif
   pSecurity->setAuthenticationMode(ESP_LE_AUTH_REQ_SC_MITM_BOND);
   pSecurity->setCapability(ESP_IO_CAP_OUT);
   pSecurity->setKeySize(16);
@@ -1230,9 +1278,15 @@ void setupBLE(bool wipeBonds) {
   // link — enough to satisfy *_ENCRYPTED permissions and push Wi-Fi
   // credentials or commands without ever seeing the on-screen passkey.
   // Refuse any pairing weaker than the requested SC+MITM+bond mode.
+#if defined(CONFIG_NIMBLE_ENABLED)
+  // NimBLE has no "only accept specified auth" switch: the same guarantee
+  // comes from the *_AUTHEN characteristic flags below, which the stack
+  // enforces per access (a Just Works link gets "insufficient authentication").
+#else
   uint8_t onlySpecified = ESP_BLE_ONLY_ACCEPT_SPECIFIED_AUTH_ENABLE;
   esp_ble_gap_set_security_param(ESP_BLE_SM_ONLY_ACCEPT_SPECIFIED_SEC_AUTH,
                                  &onlySpecified, sizeof(onlySpecified));
+#endif
   tft.fillScreen(TFT_GREEN);
   showBootStatus("BLE security");
 
@@ -1249,6 +1303,12 @@ void setupBLE(bool wipeBonds) {
       BLECharacteristic::PROPERTY_WRITE |
       BLECharacteristic::PROPERTY_WRITE_NR   // accept writeWithoutResponse too,
                                              // or those packets are dropped
+#if defined(CONFIG_NIMBLE_ENABLED)
+      // NimBLE ignores setAccessPermissions(): the MITM requirement must be
+      // in the properties, or the characteristic is open to any central.
+      | BLECharacteristic::PROPERTY_READ_AUTHEN
+      | BLECharacteristic::PROPERTY_WRITE_AUTHEN
+#endif
   );
   pCharacteristic->setCallbacks(new CmdCallbacks());
   // Authenticated (MITM / passkey) encryption on reads + writes of the STATE
@@ -1279,6 +1339,9 @@ void setupBLE(bool wipeBonds) {
       PROV_CHARACTERISTIC_UUID,
       BLECharacteristic::PROPERTY_WRITE |
       BLECharacteristic::PROPERTY_WRITE_NR
+#if defined(CONFIG_NIMBLE_ENABLED)
+      | BLECharacteristic::PROPERTY_WRITE_AUTHEN   // see the state characteristic
+#endif
   );
   pProvChar->setAccessPermissions(ESP_GATT_PERM_WRITE |
                                   ESP_GATT_PERM_WRITE_ENC_MITM);
@@ -1513,7 +1576,7 @@ bool actionCreatePlan(const char* ticker, float amountSol, uint32_t freqSec) {
 
 // LiPo+ through a 1:1 divider (e.g. 2x 100k) to GPIO5. ADC1, because ADC2 is
 // unusable while Wi-Fi is on. (GPIO4 is taken by the left button.)
-constexpr uint8_t BATTERY_ADC_PIN = 5;
+constexpr uint8_t BATTERY_ADC_PIN = BOARD_BATTERY_ADC;
 constexpr float BATTERY_DIVIDER = 2.0f;
 constexpr int BATTERY_FULL_MV = 4200;      // LiPo, rested
 constexpr int BATTERY_EMPTY_MV = 3000;
@@ -2430,7 +2493,11 @@ void stateSyncTask(void*) {
 // ---------------------------------------------------------------------------
 
 // env param for the manifest request: the API serves per-hardware builds.
-#ifdef FINAGOTCHI_PCB_V1
+// PCB V2.3 also defines FINAGOTCHI_PCB_V1 (same UI), so test it first: a C5
+// must never be offered an S3 image.
+#if defined(FINAGOTCHI_PCB_V23)
+constexpr const char* OTA_ENV = "pcb-v23";
+#elif defined(FINAGOTCHI_PCB_V1)
 constexpr const char* OTA_ENV = "pcb-v1";
 #else
 constexpr const char* OTA_ENV = "esp32-s3";
@@ -2639,17 +2706,16 @@ uint32_t lastStreakCheck = 0;
 
 // Backlight on a PWM channel so AFK can dim instead of only on/off.
 // Channel 6: the buzzer owns ledc channel 0 (feedback.cpp).
-constexpr uint8_t BL_LEDC_CH = 6;
+constexpr uint8_t BL_LEDC_CH = PWM_CH_BACKLIGHT;
 
 void backlightSet(uint8_t duty) {
 #ifdef TFT_BL
   static bool pwmInit = false;
   if (!pwmInit) {
-    ledcSetup(BL_LEDC_CH, 5000, 8);
-    ledcAttachPin(TFT_BL, BL_LEDC_CH);
+    fgPwmAttach(TFT_BL, BL_LEDC_CH, 5000, 8);
     pwmInit = true;
   }
-  ledcWrite(BL_LEDC_CH, TFT_BACKLIGHT_ON ? duty : 255 - duty);
+  fgPwmWrite(TFT_BL, BL_LEDC_CH, TFT_BACKLIGHT_ON ? duty : 255 - duty);
 #endif
 }
 
@@ -2665,7 +2731,13 @@ void actionShippingSleep() {
     delay(10);
   }
 
-  esp_err_t wakeErr = esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0);
+#if !defined(CONFIG_IDF_TARGET_ESP32C5)
+  esp_err_t wakeErr = esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(BOARD_CROWN_PUSH), 0);
+#else
+  // ESP32-C5: no ext0; ext1 on the LP GPIO crown push (GPIO4), wake on LOW.
+  esp_err_t wakeErr = esp_sleep_enable_ext1_wakeup_io(1ULL << BOARD_CROWN_PUSH,
+                                                      ESP_EXT1_WAKEUP_ANY_LOW);
+#endif
   if (wakeErr != ESP_OK) {
     Serial.printf("SHIP: wake setup failed: %s (%d)\n", esp_err_to_name(wakeErr), wakeErr);
     ui::showOverlay("Sleep unavailable", 2500);
@@ -2677,8 +2749,10 @@ void actionShippingSleep() {
   if (pServer) pServer->getAdvertising()->stop();
   backlightSet(0);
   ui::screenSleep();
-  Serial.println("SHIP: deep sleep; GPIO4 LOW wakes into a 120 s pairing window");
+  Serial.printf("SHIP: deep sleep; GPIO%u LOW wakes into a 120 s pairing window\n", BOARD_CROWN_PUSH);
+#if !defined(TFT_BL)
   Serial.println("SHIP: seven-pin display backlight remains powered by VCC");
+#endif
   Serial.flush();
   esp_deep_sleep_start();
 }

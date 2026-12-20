@@ -18,6 +18,7 @@
 #endif
 
 #if NEARBY_BLE
+#include <esp_arduino_version.h>
 #include <BLEAdvertisedDevice.h>
 #include <BLEAdvertising.h>
 #include <BLEDevice.h>
@@ -68,7 +69,11 @@ void updateAdvertisement(bool force = false) {
   uint8_t packet[PACKET_SIZE];
   buildPacket(packet);
   BLEAdvertisementData data;
+  #if ESP_ARDUINO_VERSION_MAJOR >= 3
+  data.setManufacturerData(String(reinterpret_cast<const char*>(packet), sizeof(packet)));
+#else
   data.setManufacturerData(std::string(reinterpret_cast<char*>(packet), sizeof(packet)));
+#endif
   BLEAdvertising* advertising = BLEDevice::getAdvertising();
   advertising->stop();
   advertising->setScanResponseData(data);
@@ -80,9 +85,9 @@ void updateAdvertisement(bool force = false) {
 
 class NearbyCallbacks : public BLEAdvertisedDeviceCallbacks {
   void onResult(BLEAdvertisedDevice device) override {
-    std::string raw = device.getManufacturerData();
-    if (raw.size() != PACKET_SIZE) return;
-    const uint8_t* p = reinterpret_cast<const uint8_t*>(raw.data());
+    const auto raw = device.getManufacturerData();   // std::string (core 2) or String (core 3)
+    if (raw.length() != PACKET_SIZE) return;
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(raw.c_str());
     if (p[0] != 0xFF || p[1] != 0xFF || p[2] != 'F' || p[3] != 'G' || p[4] != 1) return;
     uint32_t id = (static_cast<uint32_t>(p[5]) << 16) |
                   (static_cast<uint32_t>(p[6]) << 8) | p[7];

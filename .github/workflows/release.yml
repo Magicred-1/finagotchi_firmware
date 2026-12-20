@@ -1,4 +1,4 @@
-# Firmware release workflow (OTA.md §7): tag fw-v* -> build all three envs,
+# Firmware release workflow (OTA.md §7): tag fw-v* -> build all four envs,
 # rename finagotchi-<env>-<version>.bin (version from src/version.h), add the
 # extra USB images + per-board ESP Web Tools manifests, SHA-256 everything,
 # and create a GitHub Release with an OTA manifest-snippet.json ready to paste
@@ -31,7 +31,9 @@ jobs:
       - name: Cache PlatformIO packages
         uses: actions/cache@v4
         with:
-          path: ~/.platformio
+          path: |
+            ~/.platformio
+            ~/.platformio-c5
           key: pio-${{ hashFiles('platformio.ini') }}
 
       - name: Install PlatformIO
@@ -48,6 +50,14 @@ jobs:
           set +e
           pio run -e esp32-s3 -e esp32-s3-sim -e pcb-v1 > build.log 2>&1
           STATUS=$?
+          # PCB V2.3 (ESP32-C5) builds on the pioarduino platform, which
+          # installs packages under the same names as the S3 platform: keep
+          # it in its own core dir so the two toolchains never overwrite
+          # each other.
+          if [ "$STATUS" -eq 0 ]; then
+            PLATFORMIO_CORE_DIR="$HOME/.platformio-c5" pio run -e pcb-v23 >> build.log 2>&1
+            STATUS=$?
+          fi
           cat build.log
           if [ "$STATUS" -ne 0 ]; then
             tail -n 60 build.log | while IFS= read -r LINE; do echo "::error::$LINE"; done
@@ -55,6 +65,7 @@ jobs:
           fi
 
       - name: Package OTA + USB web-flash binaries and manifests
+        id: package
         env:
           GH_REPO: ${{ github.repository }}
           GH_TAG: ${{ github.ref_name }}
@@ -62,37 +73,49 @@ jobs:
           set -euo pipefail
           VERSION=$(sed -n 's/.*FW_VERSION = "\([^"]*\)".*/\1/p' src/version.h)
           echo "Firmware version from src/version.h: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           mkdir -p release
-          for ENV in esp32-s3 esp32-s3-sim pcb-v1; do
+          for ENV in esp32-s3 esp32-s3-sim pcb-v1 pcb-v23; do
             cp ".pio/build/$ENV/firmware.bin" "release/finagotchi-$ENV-$VERSION.bin"
           done
-          for ENV in esp32-s3 pcb-v1; do
+          for ENV in esp32-s3 pcb-v1 pcb-v23; do
+            CORE="$HOME/.platformio"
+            if [ "$ENV" = "pcb-v23" ]; then CORE="$HOME/.platformio-c5"; fi
             cp ".pio/build/$ENV/bootloader.bin" "release/finagotchi-$ENV-$VERSION-bootloader.bin"
             cp ".pio/build/$ENV/partitions.bin" "release/finagotchi-$ENV-$VERSION-partitions.bin"
-            cp "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" "release/finagotchi-$ENV-$VERSION-boot_app0.bin"
+            cp "$CORE/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" "release/finagotchi-$ENV-$VERSION-boot_app0.bin"
           done
           cd release
           shasum -a 256 *.bin > SHA256SUMS.txt
           python3 ../tools/make_manifest.py "$VERSION" "$GH_REPO" "$GH_TAG" . manifest-snippet.json
-          for ENV in esp32-s3 pcb-v1; do
+          for ENV in esp32-s3 pcb-v1 pcb-v23; do
             python3 ../tools/make_web_manifest.py "$VERSION" "$GH_REPO" "$GH_TAG" "$ENV" "web-manifest-$ENV.json"
           done
+
+      - name: Write release notes
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          {
+            if [ -f "release-notes/$VERSION.md" ]; then cat "release-notes/$VERSION.md"; echo; fi
+            cat <<'NOTES'
+          ### Install
+          - **USB:** https://finagotchi.app/firmware, or build it yourself:
+            - PCB v1 / breadboard: `pio run -e <build> -t upload`
+            - PCB V2.3: `PLATFORMIO_CORE_DIR=~/.platformio-c5 pio run -e pcb-v23 -t upload`
+          - **Over the air:** devices update themselves once this version is published to the API (see below).
+          - Devices still on the old `huge_app` partition table (any pre-OTA build) need one USB flash first. Every update after that is wireless.
+
+          ### Publishing over the air (maintainers)
+          Paste the entries for the builds you are releasing from `manifest-snippet.json` into the API repo's `data/firmware.json`, then redeploy the API. Its `/firmware/files/` route relays these release assets through the certificate the device trusts, and the SHA-256 in the manifest authenticates the bytes. See OTA.md §3. The web flasher reads `web-manifest-<build>.json` directly from this release.
+          NOTES
+          } | sed 's/^          //' > release_body.md
+          cat release_body.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Firmware ${{ github.ref_name }}
-          body: |
-            One-time migration: devices still on the `huge_app` partition
-            table (any pre-OTA build) cannot OTA themselves into the dual-slot
-            layout — the FIRST flash of this build goes over USB. Use
-            https://finagotchi.app/firmware or `pio run -e <env> -t upload`.
-            Every flash after that is wireless.
-
-            To publish OTA: paste `manifest-snippet.json` into the API repo's
-            `data/firmware.json` and redeploy the API. Its /firmware/files/
-            route relays these release assets through the certificate the
-            device trusts; no binary upload is needed. See OTA.md §3.
-            The web flasher reads `web-manifest-<env>.json` directly from
-            this release; no website deployment is needed for new versions.
+          name: Finagotchi firmware ${{ steps.package.outputs.version }}
+          body_path: release_body.md
           files: release/*

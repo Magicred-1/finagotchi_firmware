@@ -17,7 +17,7 @@ import json
 import os
 import sys
 
-ENVS = ("esp32-s3", "pcb-v1")
+ENVS = ("esp32-s3", "pcb-v1", "pcb-v23")
 FILES_BASE_URL = "https://api.finagotchi.app/firmware/files"
 
 

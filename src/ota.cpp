@@ -25,6 +25,17 @@
   and the device boots normally).
 */
 
+#include "board.h"
+// mbedTLS 3 (core 3) dropped the *_ret names; they return int in both.
+#if FG_ARDUINO3
+#define FG_SHA256_STARTS mbedtls_sha256_starts
+#define FG_SHA256_UPDATE mbedtls_sha256_update
+#define FG_SHA256_FINISH mbedtls_sha256_finish
+#else
+#define FG_SHA256_STARTS mbedtls_sha256_starts_ret
+#define FG_SHA256_UPDATE mbedtls_sha256_update_ret
+#define FG_SHA256_FINISH mbedtls_sha256_finish_ret
+#endif
 #include "boot_screen.h"
 #include "ota.h"
 
@@ -52,7 +63,7 @@ constexpr uint32_t ERROR_HOLD_MS = 5000;
 // Battery guard (same hardware as main.cpp's gauge: LiPo/2 on GPIO5, ADC1).
 // The PCB has no VBUS sense pin, so "USB connected" can't be detected —
 // the guard is battery-only: no battery present = USB power = OK to flash.
-constexpr uint8_t BATTERY_ADC_PIN = 5;
+constexpr uint8_t BATTERY_ADC_PIN = BOARD_BATTERY_ADC;
 constexpr float   BATTERY_DIVIDER = 2.0f;
 constexpr int     BATTERY_FULL_MV = 4200;
 constexpr int     BATTERY_EMPTY_MV = 3000;
@@ -244,7 +255,7 @@ void downloadAndFlash(const char* url, const char* sha256, uint32_t size) {
 
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts_ret(&sha, 0);   // 0 = SHA-256 (not 224)
+  FG_SHA256_STARTS(&sha, 0);   // 0 = SHA-256 (not 224)
 
   static uint8_t buf[4096];   // static: keep the loop task stack small
   uint32_t written = 0;
@@ -255,7 +266,7 @@ void downloadAndFlash(const char* url, const char* sha256, uint32_t size) {
     int rd = stream->readBytes(reinterpret_cast<char*>(buf), want);
     if (rd > 0) {
       lastProgressAt = millis();
-      mbedtls_sha256_update_ret(&sha, buf, static_cast<size_t>(rd));
+      FG_SHA256_UPDATE(&sha, buf, static_cast<size_t>(rd));
       if (Update.write(buf, static_cast<size_t>(rd)) != static_cast<size_t>(rd)) {
         mbedtls_sha256_free(&sha);
         String err = Update.errorString();
@@ -277,7 +288,7 @@ void downloadAndFlash(const char* url, const char* sha256, uint32_t size) {
   // SHA-256 of the written image vs the manifest — before Update.end(true)
   // gets the chance to flip the boot slot.
   uint8_t digest[32];
-  mbedtls_sha256_finish_ret(&sha, digest);
+  FG_SHA256_FINISH(&sha, digest);
   mbedtls_sha256_free(&sha);
   char hex[65];
   toHex(digest, sizeof(digest), hex);

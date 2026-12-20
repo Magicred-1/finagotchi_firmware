@@ -54,8 +54,8 @@ short hash) is injected by the PlatformIO pre-script `tools/version_flags.py`
   8th `subStage` field is (see `BLE_PROTOCOL.md`).
 - Sent to the API as a query param on the manifest request
   (`?v=1.2.0&env=pcb-v1`) so the server decides "newer available" and can
-  ship per-hardware builds (`env` is `pcb-v1` when built with
-  `FINAGOTCHI_PCB_V1`, else `esp32-s3`).
+  ship per-hardware builds (`env` is `pcb-v23` when built with
+  `FINAGOTCHI_PCB_V23`, `pcb-v1` with `FINAGOTCHI_PCB_V1`, else `esp32-s3`).
 
 ## 2. Partition layout — DONE
 
@@ -110,7 +110,7 @@ This caveat ships in the release notes of the first OTA-capable version
   secrecy. Rate-limited per IP (`RATE_LIMIT_FIRMWARE_LATEST_IP_PER_MIN`,
   default 30/min).
 - Manifest data lives in `data/firmware.json` (one entry per env:
-  `esp32-s3`, `pcb-v1`), loaded once at router creation — a release updates
+  `esp32-s3`, `pcb-v1`, `pcb-v23`), loaded once at router creation — a release updates
   the file and redeploys. The CI release workflow emits a ready-to-paste
   `manifest-snippet.json`.
 - Binary hosting: `GET /firmware/files/<env>/<version>/finagotchi-<env>-<version>.bin`
@@ -200,10 +200,12 @@ Flow:
 ## 7. CI / release flow — DONE
 
 `.github/workflows/release.yml`, on tag `fw-v*`:
-1. `pio run -e esp32-s3 -e esp32-s3-sim -e pcb-v1`
+1. `pio run -e esp32-s3 -e esp32-s3-sim -e pcb-v1`, then
+   `PLATFORMIO_CORE_DIR=~/.platformio-c5 pio run -e pcb-v23` (the ESP32-C5
+   platform must not share a core dir with the S3 one)
 2. Renames outputs `finagotchi-<env>-<version>.bin` (version read from
    `src/version.h`), adds the bootloader, partition table and `boot_app0.bin`
-   for both hardware envs, then computes SHA-256 (`SHA256SUMS.txt`)
+   for each hardware env, then computes SHA-256 (`SHA256SUMS.txt`)
 3. Creates the GitHub Release with all binaries attached
 4. Attaches `manifest-snippet.json` (`tools/make_manifest.py`) — its urls
    already point at the API's `/firmware/files/` route. Publishing OTA means
@@ -211,7 +213,8 @@ Flow:
    relays the release assets and stays the single source of truth for "what
    is latest" on-device.
 5. Attaches `web-manifest-<env>.json` (`tools/make_web_manifest.py`) for
-   `esp32-s3` and `pcb-v1`. The website flasher at
+   `esp32-s3`, `pcb-v1` and `pcb-v23` (ESP32-C5: bootloader at `0x2000`
+   instead of `0x0`). The website flasher at
    `https://finagotchi.app/firmware` discovers the latest stable GitHub Release
    and ESP Web Tools flashes these four images at `0x0`, `0x8000`, `0xe000`
    and `0x10000`. A normal update preserves NVS; the installer offers erase as

@@ -20,16 +20,18 @@
 
 #include "ui_internal.h"
 #include "feedback.h"
+#include "board.h"
 
 namespace {
 
 #ifdef FINAGOTCHI_PCB_V1
 // PCB v1: crown encoder (quadrature A/B + active-LOW push, 10k pull-ups on
 // the board) and a dedicated active-HIGH cancel button (10k pull-down).
-constexpr uint8_t CROWN_A_PIN    = 15;
-constexpr uint8_t CROWN_B_PIN    = 16;
-constexpr uint8_t CROWN_PUSH_PIN = 4;    // same pin/polarity as breadboard BTN1
-constexpr uint8_t CANCEL_PIN     = 7;
+// V2.3 has no dedicated cancel switch: the BOOT button (active-LOW) is Back.
+constexpr uint8_t CROWN_A_PIN    = BOARD_CROWN_A;
+constexpr uint8_t CROWN_B_PIN    = BOARD_CROWN_B;
+constexpr uint8_t CROWN_PUSH_PIN = BOARD_CROWN_PUSH;   // same pin/polarity as breadboard BTN1
+constexpr uint8_t CANCEL_PIN     = BOARD_CANCEL;
 #else
 constexpr uint8_t BUTTON_1_PIN = 4;    // left button
 constexpr uint8_t BUTTON_2_PIN = 37;   // right button
@@ -50,7 +52,7 @@ struct Button {
 
 #ifdef FINAGOTCHI_PCB_V1
 Button btnPush   = { CROWN_PUSH_PIN, LOW,  false, false, 0, 0, false };
-Button btnCancel = { CANCEL_PIN,     HIGH, false, false, 0, 0, false };
+Button btnCancel = { CANCEL_PIN, BOARD_CANCEL_LEVEL, false, false, 0, 0, false };
 #else
 Button btn1 = { BUTTON_1_PIN, LOW, false, false, 0, 0, false };
 Button btn2 = { BUTTON_2_PIN, LOW, false, false, 0, 0, false };
@@ -360,7 +362,7 @@ void uiInputInit() {
   pinMode(CROWN_A_PIN, INPUT_PULLUP);
   pinMode(CROWN_B_PIN, INPUT_PULLUP);
   pinMode(btnPush.pin, INPUT_PULLUP);
-  pinMode(btnCancel.pin, INPUT_PULLDOWN);
+  pinMode(btnCancel.pin, BOARD_CANCEL_LEVEL == LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
   crownState = (digitalRead(CROWN_A_PIN) << 1) | digitalRead(CROWN_B_PIN);
   attachInterrupt(CROWN_A_PIN, crownEdge, CHANGE);
   attachInterrupt(CROWN_B_PIN, crownEdge, CHANGE);

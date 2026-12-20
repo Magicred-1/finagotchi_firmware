@@ -1,6 +1,30 @@
 # Finagotchi Firmware
 
-ESP32-S3 Tamagotchi-style companion for the Finagotchi Solana savings-pet
+## Hardware targets
+
+| Env | Board | Chip | Core |
+|---|---|---|---|
+| `pcb-v23` | PCB V2.3 (current, batch 1) | ESP32-C5-WROOM-1-N16R8 | Arduino-ESP32 3.3 (pioarduino), NimBLE |
+| `pcb-v1` | PCB v1 | ESP32-S3-WROOM-1-N8R2 | Arduino-ESP32 2.x, Bluedroid |
+| `esp32-s3` | breadboard | ESP32-S3 DevKitC | Arduino-ESP32 2.x, Bluedroid |
+| `esp32-s3-sim` | Wokwi simulator | ESP32-S3 | never flashed to hardware |
+
+Build and flash PCB V2.3 in its own PlatformIO core dir (the C5 platform
+and the S3 platform install packages under the same names), with
+PlatformIO running on Python 3.10+:
+
+```sh
+PLATFORMIO_CORE_DIR=~/.platformio-c5 pio run -e pcb-v23 -t upload
+PLATFORMIO_CORE_DIR=~/.platformio-c5 pio device monitor -b 115200
+```
+
+Pins live in `src/board.h` (V2.3 values from the KiCad netlist). On V2.3
+the BOOT button is Back (there is no separate cancel switch), and the crown
+push (GPIO4) wakes the board from ship mode. On the C5 the BLE stack is
+NimBLE: the pairing requirement is set with the `*_AUTHEN` characteristic
+properties, because NimBLE ignores `setAccessPermissions()`.
+
+ESP32 Tamagotchi-style companion for the Finagotchi Solana savings-pet
 app: 240×240 ST7789 TFT, BLE mirror of the pet (stage/mood/items/reactions),
 day-based streaks, Wi-Fi provisioning over BLE, standalone cloud state sync
 via a device token, battery gauge. See `BLE_PROTOCOL.md` for the wire
