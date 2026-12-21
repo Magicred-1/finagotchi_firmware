@@ -262,18 +262,22 @@ struct ExprDef {
 };
 
 const ExprDef EXPR[kMoodCount] = {
-  /* calm    */ {  0.0f, -12.0f,  0.0f, 19.0f,
-                  {{ 0.2f, 0.28f, 0.0f, 1.0f }, { 0.2f, 0.28f, 0.0f, 1.0f }} },
-  /* happy   */ {  2.0f, -10.0f,  0.0f, 19.5f,
-                  {{ 0.24f, 0.15f, 18.0f, 1.0f }, { 0.24f, 0.15f, -18.0f, 1.0f }} },
-  /* excited */ {  4.0f, -16.0f,  0.0f, 20.5f,
-                  {{ 0.3f, 0.34f, -8.0f, 1.0f }, { 0.3f, 0.34f, 8.0f, 1.0f }} },
-  /* waiting */ { -8.0f,  -4.0f, -6.0f, 18.5f,
-                  {{ 0.22f, 0.32f, -6.0f, 1.0f }, { 0.22f, 0.32f, 6.0f, 1.0f }} },
-  /* sleepy  */ {  0.0f,  -4.0f,  0.0f, 18.0f,
-                  {{ 0.2f, 0.34f, 0.0f, 0.42f }, { 0.2f, 0.34f, 0.0f, 0.42f }} },
-  /* sad     */ {  2.0f,  -2.0f,  0.0f, 18.5f,
-                  {{ 0.22f, 0.32f, -24.0f, 1.0f }, { 0.22f, 0.32f, 24.0f, 1.0f }} },
+  // Expressions from Bloub (github.com/jeremy-prt/bloub, MIT, (c) 2026 Jeremy
+  // Perret), the same two-pills-on-a-sphere model. Eye sizes are halved: Bloub
+  // measures them against a body of radius 1, ours is about 0.5. Mirrors
+  // expressions.ts in the app; keep the two in step.
+  /* calm    neutre    */ { 28.49f,  28.62f, -13.0f, 15.46f,
+                  {{ 0.093f, 0.206f,   0.0f, 1.0f  }, { 0.093f, 0.206f,   0.0f, 1.0f  }} },
+  /* happy   heureux   */ {  5.0f,    9.0f,   0.0f, 17.0f,
+                  {{ 0.135f, 0.085f,  14.0f, 1.0f  }, { 0.135f, 0.085f, -14.0f, 1.0f  }} },
+  /* excited excite    */ {  6.0f,  -14.0f,   0.0f, 19.5f,
+                  {{ 0.2f,   0.28f,  -10.0f, 1.0f  }, { 0.2f,   0.28f,   10.0f, 1.0f  }} },
+  /* waiting curieux   */ { 16.0f,   -9.0f, -15.0f, 16.5f,
+                  {{ 0.12f,  0.23f,   -8.0f, 1.0f  }, { 0.1f,   0.19f,   -8.0f, 1.0f  }} },
+  /* sleepy  somnolent */ {  6.0f,   -9.0f,  -3.0f, 16.0f,
+                  {{ 0.1f,   0.21f,    0.0f, 0.42f }, { 0.1f,   0.21f,    0.0f, 0.42f }} },
+  /* sad     triste    */ {  3.0f,  -13.0f,   0.0f, 16.0f,
+                  {{ 0.11f,  0.2f,   -28.0f, 1.0f  }, { 0.11f,  0.2f,    28.0f, 1.0f  }} },
 };
 
 // PetCanvas reactions as keyframe tracks {time, scale, rotDeg}.
@@ -290,6 +294,147 @@ const std::array<ReactKey, 9> KEYS_DANCE = {{{0,1,0},{0.11f,1.06f,-14},{0.22f,0.
 // matching colors in the same order.
 const char* const SCENE_THEMES[FinagotchiPet::kSceneThemeCount] = {
   "default", "aurora", "sunset", "midnight", "galaxy", "gold",
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// moments.ts — what the creature does on its own in each mood. Pure function
+// of time and mood; the app and the site play the exact same animation.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+enum : uint8_t { OV_NONE = 0, OV_DOTS, OV_ZZZ, OV_SPARKLES, OV_TEAR };
+
+struct Life {
+  float dYaw, dPitch, dRoll;
+  float open[2];
+  float eyeScale, hop, sx, sy;
+  uint8_t overlay;
+};
+
+constexpr Life REST_LIFE = {0, 0, 0, {1, 1}, 1, 0, 1, 1, OV_NONE};
+
+inline float fracf(float x) { return x - floorf(x); }
+inline float bump(float k) { return (k <= 0.0f || k >= 1.0f) ? 0.0f : sinf(static_cast<float>(PI) * k); }
+
+void lifeHop(Life& l, float k, float height) {
+  if (k <= 0.0f || k >= 1.0f) return;
+  if (k < 0.18f) {
+    float s = bump(k / 0.18f / 2.0f);
+    l.sy *= 1.0f - 0.09f * s;
+    l.sx *= 1.0f + 0.07f * s;
+  } else if (k < 0.82f) {
+    float a = (k - 0.18f) / 0.64f;
+    l.hop -= height * sinf(static_cast<float>(PI) * a);
+    l.sy *= 1.0f + 0.06f * bump(a);
+    l.sx *= 1.0f - 0.04f * bump(a);
+  } else {
+    float s = bump((k - 0.82f) / 0.18f);
+    l.sy *= 1.0f - 0.07f * s;
+    l.sx *= 1.0f + 0.05f * s;
+  }
+}
+
+void calmMoment(Life& l, int n, float k) {
+  switch (((n % 4) + 4) % 4) {
+    case 0:   // wink
+      if (k < 1.2f) { float s = bump(k / 1.2f); l.open[1] = 1.0f - s; l.dRoll += 7.0f * s; }
+      break;
+    case 1:   // look around
+      if (k < 2.4f) {
+        float a = k / 2.4f;
+        l.dYaw += -32.0f * sinf(TWO_PI * a) * bump(a);
+        l.dPitch += -6.0f * bump(a);
+      }
+      break;
+    case 2:   // wide eyes
+      if (k < 1.4f) { float s = bump(k / 1.4f); l.eyeScale *= 1.0f + 0.45f * s; l.hop -= 0.03f * s; }
+      break;
+    default:  // a little think
+      if (k < 2.6f) {
+        float s = bump(k / 2.6f);
+        l.dYaw += -20.0f * s;
+        l.dPitch += 16.0f * s;
+        l.overlay = OV_DOTS;
+      }
+  }
+}
+
+Life lifeAt(PetMoodId mood, float t) {
+  Life l = REST_LIFE;
+  switch (mood) {
+    case PetMoodId::MOOD_CALM: {
+      int n = static_cast<int>(floorf(t / 9.0f));
+      calmMoment(l, n, t - n * 9.0f - 5.0f);
+      break;
+    }
+    case PetMoodId::MOOD_HAPPY: {
+      int n = static_cast<int>(floorf(t / 3.2f));
+      float k = t - n * 3.2f;
+      if (n % 3 == 2) calmMoment(l, 0, k);
+      else lifeHop(l, k / 0.7f, 0.1f);
+      break;
+    }
+    case PetMoodId::MOOD_EXCITED:
+      lifeHop(l, fracf(t / 1.4f) * 1.4f / 0.55f, 0.14f);
+      l.eyeScale *= 1.0f + 0.06f * sinf(t * TWO_PI / 0.7f);
+      l.overlay = OV_SPARKLES;
+      break;
+    case PetMoodId::MOOD_WAITING: {
+      l.overlay = OV_DOTS;
+      int n = static_cast<int>(floorf(t / 6.0f));
+      if (n % 2 == 1) calmMoment(l, 1, t - n * 6.0f);
+      break;
+    }
+    case PetMoodId::MOOD_SLEEPY: {
+      float br = sinf(t * TWO_PI / 3.2f);
+      l.sy *= 1.0f + 0.035f * br;
+      l.sx *= 1.0f - 0.02f * br;
+      l.open[0] = l.open[1] = 0.0f;
+      float k = t - floorf(t / 11.0f) * 11.0f - 7.0f;
+      if (k > 0.0f && k < 1.6f) l.open[0] = 0.45f * bump(k / 1.6f);   // a sleepy peek
+      l.overlay = OV_ZZZ;
+      break;
+    }
+    case PetMoodId::MOOD_SAD: {
+      l.sy *= 0.97f;
+      l.dPitch -= 4.0f;
+      float k = t - floorf(t / 7.0f) * 7.0f - 3.0f;
+      if (k > 0.0f && k < 1.8f) {
+        float s = bump(k / 1.8f);
+        l.sy *= 1.0f - 0.05f * s;
+        l.sx *= 1.0f + 0.03f * s;
+        l.dPitch -= 6.0f * s;
+      }
+      l.overlay = OV_TEAR;
+      break;
+    }
+    default: break;
+  }
+  return l;
+}
+
+Life mixLife(const Life& a, const Life& b, float t) {
+  if (t >= 1.0f) return b;
+  Life l;
+  l.dYaw = lerpf(a.dYaw, b.dYaw, t);
+  l.dPitch = lerpf(a.dPitch, b.dPitch, t);
+  l.dRoll = lerpf(a.dRoll, b.dRoll, t);
+  l.open[0] = lerpf(a.open[0], b.open[0], t);
+  l.open[1] = lerpf(a.open[1], b.open[1], t);
+  l.eyeScale = lerpf(a.eyeScale, b.eyeScale, t);
+  l.hop = lerpf(a.hop, b.hop, t);
+  l.sx = lerpf(a.sx, b.sx, t);
+  l.sy = lerpf(a.sy, b.sy, t);
+  l.overlay = t < 0.5f ? a.overlay : b.overlay;
+  return l;
+}
+
+constexpr float Z_SHAPE[10][2] = {
+  {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, -0.28f}, {-0.12f, 0.28f}, {0.5f, 0.28f},
+  {0.5f, 0.5f}, {-0.5f, 0.5f}, {-0.5f, 0.28f}, {0.12f, -0.28f}, {-0.5f, -0.28f},
 };
 
 } // namespace
@@ -583,7 +728,8 @@ void FinagotchiPet::mapPoint(float ux, float uy, float rotC, float rotS,
 // blink squish, alpha approximated by blending toward the body color.
 void FinagotchiPet::drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
                             float lid, float rotC, float rotS, float scale,
-                            float cx, float cy, uint16_t bodyColor) {
+                            float cx, float cy, uint16_t bodyColor,
+                            float msx, float msy, float eyeScale, float openMul) {
   if (e.depth <= 0.02f) return;
 
   float fit = radiusAt(p.radii, atan2f(e.y, e.x));   // sil.rot = 0
@@ -593,7 +739,7 @@ void FinagotchiPet::drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
   float ay = e.b * cp + e.d * sp;
   float cxx = -e.a * sp + e.c * cp;
   float cyy = -e.b * sp + e.d * cp;
-  float k = blinkScale(fminf(lid, cfg.open));
+  float k = blinkScale(fminf(lid, cfg.open * openMul));
 
   float alpha = clampf(p.eyeAlpha * e.depth / 0.12f);
   // PetEyes fill is #f5f5f5; blend toward the body for the alpha fade.
@@ -602,11 +748,11 @@ void FinagotchiPet::drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
   float eb = 0xF5 * alpha + p.fb * (1.0f - alpha);
   uint16_t col = spr->color565(static_cast<uint8_t>(er), static_cast<uint8_t>(eg), static_cast<uint8_t>(eb));
 
-  float tx = cx + e.x * fit;
-  float ty = cy + e.y * fit;
+  float tx = cx + e.x * fit * msx;
+  float ty = cy + e.y * fit * msy;
 
   float lx[20], ly[20];
-  int n = capsulePoints(cfg.w * R * scale, cfg.h * R * scale, lx, ly, 20);
+  int n = capsulePoints(cfg.w * eyeScale * R * scale, cfg.h * eyeScale * R * scale, lx, ly, 20);
 
   float exs[20], eys[20];
   for (int i = 0; i < n; i++) {
@@ -708,7 +854,8 @@ namespace {
 
 constexpr float REF_RADIUS = 0.5f;          // artwork reference body radius
 constexpr float GLASSES_REST_HALF_SEP = 0.22f;  // lens centers rest at ±0.22R
-constexpr float CHEEK_DIR_X = 0.804f, CHEEK_DIR_Y = -0.595f;
+// Low on the right side, clear of the eyes that rest up and to the right.
+constexpr float CHEEK_DIR_X = 0.866f, CHEEK_DIR_Y = 0.5f;
 
 // Fitted tee outline as (screen-deg, scale-toward-center) pairs; y-down,
 // 90° = bottom. Hem at 0.95 leaves a body-colored hem line; sleeves at 1.16.
@@ -794,8 +941,8 @@ bool FinagotchiPet::anchorFor(const Pose& p, const float eyeX[2],
         y = fmaxf(y - 0.18f * R * s, 0.10f * R * s + 1.0f);
       matrix(x, y, roll, s, s, out);
       return true;
-    case PetItem::ITEM_BOWTIE:      // chest
-      contour(0.0f, 1.0f, 0.78f, x, y);
+    case PetItem::ITEM_BOWTIE:      // chest, just under the eyes
+      contour(0.0f, 1.0f, 0.4f, x, y);
       s = breath * sizeAt(0.0f, 1.0f) * rScale;
       matrix(x, y, roll, s, s, out);
       return true;
@@ -846,15 +993,14 @@ void FinagotchiPet::drawItem(const Anchor& an) {
 
   switch (shownItem()) {
     case PetItem::ITEM_CROWN: {
-      // base y=0, notch -0.08R (at ±0.55·w), peak -0.20R, half-width 0.28R;
-      // bottom edge is a shallow scoop approximated by its midpoint.
-      const float ux[6] = { -0.28f, -0.154f, 0.0f, 0.154f, 0.28f, 0.0f };
-      const float uy[6] = { 0.0f, -0.08f, -0.20f, -0.08f, 0.0f, 0.08f };
-      fillArt(ux, uy, 6, gold);
-      // inner accent: #d97706 at 35% over the crown fill
-      uint16_t accent = blend565(spr.get(), 0xFB, 0xBF, 0x24, 0xD9, 0x77, 0x06, 0.35f);
-      strokeArt(-0.12f, -0.12f, 0.0f, -0.04f, accent);
-      strokeArt(0.0f, -0.04f, 0.12f, -0.12f, accent);
+      // Three-point crown (the app's CROWN_POINTS). The band dips 0.06R
+      // below the anchor so it sits on the head.
+      const float ux[7] = { -0.24f, -0.27f, -0.13f, 0.0f, 0.13f, 0.27f, 0.24f };
+      const float uy[7] = { 0.06f, -0.16f, -0.05f, -0.22f, -0.05f, -0.16f, 0.06f };
+      fillArt(ux, uy, 7, gold);
+      // band: #d97706 at 45% over the crown fill
+      uint16_t accent = blend565(spr.get(), 0xFB, 0xBF, 0x24, 0xD9, 0x77, 0x06, 0.45f);
+      strokeArt(-0.22f, 0.0f, 0.22f, 0.0f, accent);
       break;
     }
     case PetItem::ITEM_GLASSES: {
@@ -969,16 +1115,8 @@ void FinagotchiPet::drawShirt(float cx, float cy) {
 void FinagotchiPet::drawActivity(float nowSec, float cx, float cy) {
   if (activity == AmbientActivity::NONE) return;
   float age = nowSec - activityAt;
-  if (activity == AmbientActivity::SLEEP) {
-    spr->setTextColor(TFT_WHITE);
-    float drift = fmodf(age * 3.0f, 6.0f);
-    for (int i = 0; i < 3; i++) {
-      int x = static_cast<int>(cx + R * 0.55f + i * 8);
-      int y = static_cast<int>(cy - R * 0.45f - i * 8 - drift);
-      spr->drawString("z", x, y, i == 2 ? 4 : 2);
-    }
-    return;
-  }
+  // A nap is the sleepy mood: its Zzz are the life-moment overlay.
+  if (activity == AmbientActivity::SLEEP) return;
 
   int x = static_cast<int>(cx + R * 0.58f);
   int y = static_cast<int>(cy + R * 0.52f + sinf(age * 5.0f) * 2.0f);
@@ -1069,6 +1207,66 @@ void FinagotchiPet::drawShine(const Pose& p, float rotC, float rotS, float scale
   fillEllipse(x, y, R * 0.028f * scale, R * 0.028f * scale, white, 120);
 }
 
+// moments.ts overlays, drawn over everything. Positions are in ball-radius
+// units around the body center; colors match OVERLAY_* in the app engine.
+void FinagotchiPet::drawOverlay(uint8_t kind, float t, float cx, float cy,
+                                float eyeX, float eyeY, bool hasEye) {
+  const uint16_t white = spr->color565(0xF6, 0xFA, 0xFF);
+  auto alpha8 = [](float a) { return static_cast<uint8_t>(clampf(a) * 255.0f); };
+  if (kind == OV_DOTS) {
+    for (int i = 0; i < 3; i++) {
+      float p = bump(fracf(t / 1.2f - i * 0.18f));
+      float r = (0.03f + 0.015f * p) * R;
+      float xs[16], ys[16];
+      for (int k = 0; k < 16; k++) {
+        float a = k / 16.0f * TWO_PI;
+        xs[k] = cx + (0.36f + i * 0.12f) * R + cosf(a) * r;
+        ys[k] = cy + (-0.42f - i * 0.06f) * R + sinf(a) * r;
+      }
+      fillPolyN(xs, ys, 16, white, alpha8(0.45f + 0.55f * p));
+    }
+  } else if (kind == OV_ZZZ) {
+    for (int i = 0; i < 3; i++) {
+      float p = fracf(t / 2.4f + i / 3.0f);
+      float x = 0.34f + 0.18f * p, y = -0.36f - 0.26f * p, sz = 0.06f + 0.06f * p;
+      float xs[10], ys[10];
+      for (int k = 0; k < 10; k++) {
+        xs[k] = cx + (x + Z_SHAPE[k][0] * sz) * R;
+        ys[k] = cy + (y + Z_SHAPE[k][1] * sz) * R;
+      }
+      fillPolyN(xs, ys, 10, white, alpha8(bump(p)));
+    }
+  } else if (kind == OV_SPARKLES) {
+    static const float spots[3][3] = {{-0.62f, -0.5f, 0.0f}, {0.66f, -0.36f, 0.33f}, {-0.7f, 0.18f, 0.66f}};
+    const uint16_t gold = spr->color565(0xFF, 0xE9, 0xA8);
+    for (const auto& s : spots) {
+      float p = fracf(t / 1.3f + s[2]);
+      float r = 0.09f * bump(p) * R;
+      if (r < 0.005f * R) continue;
+      float xs[8], ys[8];
+      for (int k = 0; k < 8; k++) {
+        float a = k / 8.0f * TWO_PI - static_cast<float>(PI) / 2.0f;
+        float rr = (k % 2 == 0) ? r : r * 0.32f;
+        xs[k] = cx + s[0] * R + cosf(a) * rr;
+        ys[k] = cy + s[1] * R + sinf(a) * rr;
+      }
+      fillPolyN(xs, ys, 8, gold, alpha8(bump(p)));
+    }
+  } else if (kind == OV_TEAR && hasEye) {
+    float p = fracf(t / 2.4f);
+    float a = clampf(1.4f - 1.4f * p) * clampf(p * 6.0f);
+    float s = 0.05f * R, x = eyeX, y = eyeY + (0.07f + 0.26f * p) * R;
+    float xs[12], ys[12];
+    xs[0] = x; ys[0] = y - 1.6f * s;
+    for (int k = 0; k <= 10; k++) {
+      float ang = -0.15f * static_cast<float>(PI) + k / 10.0f * 1.3f * static_cast<float>(PI);
+      xs[k + 1] = x + cosf(ang) * s;
+      ys[k + 1] = y + sinf(ang) * s;
+    }
+    fillPolyN(xs, ys, 12, spr->color565(0x8E, 0xC9, 0xFF), alpha8(a));
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 void FinagotchiPet::render(float nowSec) {
@@ -1098,9 +1296,19 @@ void FinagotchiPet::render(float nowSec) {
   float breath = 1.0f + sinf(nowSec / 3.4f * TWO_PI) * 0.005f;
   float lid = blinkScale(blinkLid(nowSec));   // engine applies blinkScale twice
 
-  float gazeYaw = lerpf(pose.gazeYaw, lkYaw, lkMix) + dYaw;
-  float gazePitch = lerpf(pose.gazePitch, lkPitch, lkMix) + dPitch;
-  float gazeRoll = pose.gazeRoll + dRoll;
+  // Life moment (moments.ts), blended across a mood change like the faces.
+  Life mo = REST_LIFE;
+  if (alive) {
+    PetMoodId from = previewOn ? previewFrom : prevMood;
+    float atT = previewOn ? previewAtT : moodAtT;
+    mo = lifeAt(shownMood(), nowSec);
+    float mk = (nowSec - atT) / 0.45f;
+    if (mk < 1.0f) mo = mixLife(lifeAt(from, nowSec), mo, easeOutQuint(clampf(mk)));
+  }
+
+  float gazeYaw = lerpf(pose.gazeYaw, lkYaw, lkMix) + dYaw + mo.dYaw;
+  float gazePitch = lerpf(pose.gazePitch, lkPitch, lkMix) + dPitch + mo.dPitch;
+  float gazeRoll = pose.gazeRoll + dRoll + mo.dRoll;
 
   // reaction keyframes (PetCanvas)
   float rScale = 1.0f, rRot = 0.0f;
@@ -1131,7 +1339,9 @@ void FinagotchiPet::render(float nowSec) {
 
   // Pet floats just above the cloud floor.
   float cx = spr->width() * 0.5f + (pose.offX + driftX) * R;
-  float cy = spr->height() * 0.485f + (pose.offY + driftY) * R + idleY;
+  // Squash keeps the feet planted: the center drops as the body flattens.
+  float plant = (1.0f - mo.sy) * 0.5f;
+  float cy = spr->height() * 0.485f + (pose.offY + driftY + mo.hop + plant) * R + idleY;
   float rotC = cosf(rRot * DEG_TO_RAD), rotS = sinf(rRot * DEG_TO_RAD);
 
   uint16_t bodyColor = spr->color565(static_cast<uint8_t>(pose.fr), static_cast<uint8_t>(pose.fg), static_cast<uint8_t>(pose.fb));
@@ -1146,7 +1356,7 @@ void FinagotchiPet::render(float nowSec) {
   for (int i = 0; i < NRAD; i++) {
     float theta = static_cast<float>(i) * (TWO_PI / static_cast<float>(NRAD));
     float r = pose.radii[i] + 0.055f;
-    mapPoint(cosf(theta) * r, sinf(theta) * r * breath,
+    mapPoint(cosf(theta) * r * mo.sx, sinf(theta) * r * breath * mo.sy,
              rotC, rotS, rScale, cx, cy, dx[i], dy[i]);
   }
   float tint = pose.hasGlow ? 0.3f : 0.0f;
@@ -1157,7 +1367,7 @@ void FinagotchiPet::render(float nowSec) {
   for (int i = 0; i < NRAD; i++) {
     float theta = static_cast<float>(i) * (TWO_PI / static_cast<float>(NRAD));
     float r = pose.radii[i];
-    mapPoint(cosf(theta) * r, sinf(theta) * r * breath,
+    mapPoint(cosf(theta) * r * mo.sx, sinf(theta) * r * breath * mo.sy,
              rotC, rotS, rScale, cx, cy, dx[i], dy[i]);
   }
   fillPolyN(dx, dy, NRAD, bodyColor);
@@ -1176,11 +1386,11 @@ void FinagotchiPet::render(float nowSec) {
     for (int i = 0; i < 2; i++) {
       // Same screen position math as drawEye — the face anchor rides these.
       float fit = radiusAt(pose.radii, atan2f(ep[i].y, ep[i].x));
-      float tx = cx + ep[i].x * fit, ty = cy + ep[i].y * fit;
+      float tx = cx + ep[i].x * fit * mo.sx, ty = cy + ep[i].y * fit * mo.sy;
       eyeX[i] = cx + (tx - cx) * rotC - (ty - cy) * rotS;
       eyeY[i] = cy + (tx - cx) * rotS + (ty - cy) * rotC;
       drawEye(pose, ep[i], pose.eyes[i], lid, rotC, rotS, rScale,
-              cx, cy, bodyColor);
+              cx, cy, bodyColor, mo.sx, mo.sy, mo.eyeScale, mo.open[i]);
     }
   }
 
@@ -1191,6 +1401,7 @@ void FinagotchiPet::render(float nowSec) {
       drawItem(an);
     }
   }
+  drawOverlay(mo.overlay, nowSec, cx, cy, eyeX[0], eyeY[0], eyesOk);
   drawActivity(nowSec, cx, cy);
   drawBurst(nowSec, cx, cy);
   // No pushSprite: the sprite holds ONLY the pet scene. The LVGL UI layer

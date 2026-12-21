@@ -2,7 +2,7 @@
 from PIL import Image, ImageChops
 import sys
 
-INPUT = "finagotchi_logo.png"
+INPUT = "assets/logo/finagotchi_logo.png"
 OUTPUT = "src/logo.h"
 NAVY = (0x0B, 0x28, 0x58)     # landing.navy / app.json splash color
 MAX_W, MAX_H = 120, 120
@@ -46,7 +46,7 @@ def main():
 
     with open(OUTPUT, "w") as f:
         f.write("// Auto-generated from finagotchi_logo.png\n")
-        f.write("// Do not edit by hand. Run: python3 convert_logo.py\n\n")
+        f.write("// Do not edit by hand. Run: python3 tools/convert_logo.py\n\n")
         f.write("#pragma once\n")
         f.write("#include <stdint.h>\n\n")
         f.write(f"const uint16_t FINAGOTCHI_LOGO_WIDTH = {w};\n")
@@ -60,8 +60,8 @@ def main():
     print(f"Wrote {OUTPUT} ({w * h * 2} bytes)")
 
     # Also dump a preview so you can check the result before flashing.
-    img.save("logo_preview.png")
-    print("Wrote logo_preview.png (check this before flashing)")
+    img.save("assets/logo/logo_preview.png")
+    print("Wrote assets/logo/logo_preview.png (check this before flashing)")
 
 
 if __name__ == "__main__":

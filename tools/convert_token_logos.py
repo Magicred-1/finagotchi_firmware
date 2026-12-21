@@ -1,4 +1,4 @@
-"""Convert xStocks token logos (token_logos/*.png) to a C header for TFT_eSPI.
+"""Convert xStocks token logos (assets/token_logos/*.png) to a C header for TFT_eSPI.
 
 Sources are the official 400x400 RGBA token icons from the xStocks metadata
 CDN (see https://docs.xstocks.fi/apis/openapi — /api/v2/public/assets gives a
@@ -16,9 +16,9 @@ import os
 
 NAVY = (0x0B, 0x28, 0x58)
 SIZE = 48
-INPUT_DIR = "token_logos"
+INPUT_DIR = "assets/token_logos"
 OUTPUT = "src/token_logos.h"
-PREVIEW_DIR = "token_logos/preview"
+PREVIEW_DIR = "assets/token_logos/preview"
 
 
 def to_array_name(ticker: str) -> str:
@@ -46,7 +46,7 @@ def main():
         bg.save(os.path.join(PREVIEW_DIR, ticker + ".png"))
 
     with open(OUTPUT, "w") as f:
-        f.write("// Auto-generated from token_logos/*.png\n")
+        f.write("// Auto-generated from assets/token_logos/*.png\n")
         f.write("// Do not edit by hand. Run: python3 tools/convert_token_logos.py\n\n")
         f.write("#pragma once\n#include <stdint.h>\n\n")
         f.write(f"#define TOKEN_LOGO_SIZE {SIZE}\n\n")

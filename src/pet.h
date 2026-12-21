@@ -236,9 +236,16 @@ private:
                     uint8_t alpha = 255);
   void  mapPoint(float ux, float uy, float rotC, float rotS,
                  float scale, float cx, float cy, float& sx, float& sy) const;
+  // msx/msy: the life moment's squash, eyeScale and openMul its eye changes.
   void  drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
                 float lid, float rotC, float rotS, float scale,
-                float cx, float cy, uint16_t bodyColor);
+                float cx, float cy, uint16_t bodyColor,
+                float msx = 1.0f, float msy = 1.0f, float eyeScale = 1.0f,
+                float openMul = 1.0f);
+  // Life-moment overlays (moments.ts): thinking dots, Zzz, sparkles, a tear.
+  void  drawOverlay(uint8_t kind, float nowSec, float cx, float cy,
+                    float eyeX, float eyeY, bool hasEye);
+  PetMoodId shownMood() const { return previewOn ? previewMood : curMood; }
 
   // 2D affine anchor matrix [a,b,c,d,e,f] (engine.ts composeAnchors).
   // Artwork is drawn around the origin in units of R and mapped through it.

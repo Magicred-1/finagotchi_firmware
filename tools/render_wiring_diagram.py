@@ -153,5 +153,5 @@ for i, (label, color) in enumerate(LEGEND):
     d.ellipse((x - 8, y - 8, x + 8, y + 8), fill=color, outline=(60, 60, 60))
     text(x + 16, y, label, 16, anchor="lm")
 
-img.save("wiring_diagram.png")
-print("wrote wiring_diagram.png")
+img.save("assets/wiring_diagram.png")
+print("wrote assets/wiring_diagram.png")
