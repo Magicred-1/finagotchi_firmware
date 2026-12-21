@@ -860,12 +860,12 @@ constexpr float CHEEK_DIR_X = 0.866f, CHEEK_DIR_Y = 0.5f;
 // Fitted tee outline as (screen-deg, scale-toward-center) pairs; y-down,
 // 90° = bottom. Hem at 0.95 leaves a body-colored hem line; sleeves at 1.16.
 constexpr float SHIRT_OUTLINE[15][2] = {
-  {20, 0.90f}, {25, 1.16f}, {37, 1.16f}, {45, 0.93f},     // collar, sleeve, underarm (right)
+  {15, 0.90f}, {18, 1.24f}, {38, 1.24f}, {46, 0.93f},     // collar, sleeve, underarm (right)
   {54, 0.95f}, {66, 0.95f}, {78, 0.95f}, {90, 0.95f},     // hem follows the silhouette
   {102, 0.95f}, {114, 0.95f}, {126, 0.95f},
-  {135, 0.93f}, {143, 1.16f}, {155, 1.16f}, {160, 0.90f}, // underarm, sleeve, collar (left)
+  {134, 0.93f}, {142, 1.24f}, {162, 1.24f}, {165, 0.90f}, // underarm, sleeve, collar (left)
 };
-constexpr float SHIRT_COLLAR[2][2] = { {24, 0.87f}, {156, 0.87f} };
+constexpr float SHIRT_COLLAR[2][2] = { {18, 0.87f}, {162, 0.87f} };
 
 // c1 blended toward c2 by t — the app's rgba()/opacity artwork, flattened.
 uint16_t blend565(TFT_eSprite* spr, uint8_t r1, uint8_t g1, uint8_t b1,
@@ -929,8 +929,9 @@ bool FinagotchiPet::anchorFor(const Pose& p, const float eyeX[2],
       float my = (eyeY[0] + eyeY[1]) * 0.5f;
       float tilt = atan2f(eyeY[1] - eyeY[0], eyeX[1] - eyeX[0]);
       float sep = hypotf(eyeX[1] - eyeX[0], eyeY[1] - eyeY[0]) * 0.5f;
-      float sx = clampf(sep / (GLASSES_REST_HALF_SEP * R), 0.4f, 1.6f);
-      matrix(mx, my, tilt, sx, 1.0f, out);   // lands the lenses on the eyes
+      // Same scale on both axes so the lenses stay round when the head turns.
+      float s2 = clampf(sep / (GLASSES_REST_HALF_SEP * R), 0.7f, 1.2f);
+      matrix(mx, my, tilt, s2, s2, out);   // lands the lenses on the eyes
       return true;
     }
     case PetItem::ITEM_CROWN:       // headTop
@@ -943,6 +944,11 @@ bool FinagotchiPet::anchorFor(const Pose& p, const float eyeX[2],
       return true;
     case PetItem::ITEM_BOWTIE:      // chest, just under the eyes
       contour(0.0f, 1.0f, 0.4f, x, y);
+      if (eyesOk) {   // low-set eyes push it down so it never covers them
+        float lx, ly;
+        contour(0.0f, 1.0f, 0.74f, lx, ly);
+        y = fminf(fmaxf(y, fmaxf(eyeY[0], eyeY[1]) + 0.25f * R), ly);
+      }
       s = breath * sizeAt(0.0f, 1.0f) * rScale;
       matrix(x, y, roll, s, s, out);
       return true;
@@ -1085,16 +1091,16 @@ void FinagotchiPet::drawShirt(float cx, float cy) {
   float xs[15], ys[15];
   for (int i = 0; i < 15; i++)
     at(SHIRT_OUTLINE[i][0], SHIRT_OUTLINE[i][1], xs[i], ys[i]);
-  fillPolyN(xs, ys, 15, spr->color565(0xF1, 0xF5, 0xF9));
+  fillPolyN(xs, ys, 15, spr->color565(0x1E, 0x3A, 0x8A));
 
   // Collar trim: quadratic from at(24,0.87) to at(156,0.87), control pushed
-  // down 0.06R, ~2 px with round caps, #94a3b8.
+  // down 0.12R, ~2 px with round caps, #93c5fd.
   float c1x, c1y, c2x, c2y;
   at(SHIRT_COLLAR[0][0], SHIRT_COLLAR[0][1], c1x, c1y);
   at(SHIRT_COLLAR[1][0], SHIRT_COLLAR[1][1], c2x, c2y);
   float qx = (c1x + c2x) * 0.5f;
-  float qy = fmaxf(c1y, c2y) + 0.06f * R;
-  uint16_t trim = spr->color565(0x94, 0xA3, 0xB8);
+  float qy = fmaxf(c1y, c2y) + 0.12f * R;
+  uint16_t trim = spr->color565(0x93, 0xC5, 0xFD);
   const int SEG = 12;
   float px = c1x, py = c1y;
   for (int i = 1; i <= SEG; i++) {
