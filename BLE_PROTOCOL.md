@@ -150,8 +150,8 @@ tolerate it absent; new apps must tolerate it absent (pre-OTA firmware).
 
 ### `sync:req` (manual sync request)
 
-When the user long-presses either breadboard button (or short-pushes the
-PCB crown) on the pet screen while the app is connected, the device
+When the user long-presses either breadboard button (or holds the PCB
+crown) on the pet screen while the app is connected, the device
 notifies the literal string `sync:req` instead of a
 state snapshot (it never starts with a stage name, so old apps parse it as
 garbage and ignore it). The app should respond by resending a full state
@@ -159,6 +159,14 @@ snapshot plus `dca:count:` / `dca:plan:` writes — the same payload it sends
 on connect. While the app is disconnected, the same button press triggers
 the standalone Wi-Fi sync (relay poll + price fetch) immediately instead of
 waiting for the 30-minute cadence.
+
+### `poke:req` (poke, device → app)
+
+Sent just before `sync:req`, by the same gesture, while the app is connected:
+holding the crown on the pet screen (PCB), or a long button press there
+(breadboard). The device plays a reaction and shows a short line on its
+own; the app makes its creature react too and sends nothing back. Older apps
+ignore it.
 
 ### `wifi:ok:<ssid>` / `wifi:fail:<code>` (join result, device → app)
 

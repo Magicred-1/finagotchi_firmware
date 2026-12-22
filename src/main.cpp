@@ -1417,29 +1417,37 @@ const std::array<PetReaction, 4> REACT_CYCLE = {
 };
 uint8_t reactCycleIdx = 0;
 
-// BTN1 short on the pet screen: sync now. With the app connected it is
-// authoritative, so ask it to resend state + plans ("sync:req"); standalone,
-// run the Wi-Fi sync (relay + prices) on the poll task.
-void actionSyncNow(float nowSec) {
-  (void)nowSec;
-  if (appConnected) {
-    pCharacteristic->setValue("sync:req");
-    pCharacteristic->notify();
-    blePushState(pet.state());   // restore the snapshot as the read value
-    ui::enqueueToast("syncing...");
-    Serial.println("BTN1: sync requested from app");
-  } else {
-    syncRequested = true;
-    ui::enqueueToast("syncing...");
-    Serial.println("BTN1: Wi-Fi sync requested");
-  }
-}
-
 void actionCycleReaction(float nowSec) {
   PetReaction r = REACT_CYCLE[reactCycleIdx];
   reactCycleIdx = (reactCycleIdx + 1) % REACT_CYCLE.size();
   pet.react(r, nowSec);
-  Serial.printf("BTN1 double: reaction %u\n", static_cast<unsigned>(r));
+  Serial.printf("Poke: reaction %u\n", static_cast<unsigned>(r));
+}
+
+// Confirm on the pet screen: poke the pet, and sync while we're at it. It
+// reacts and says something. With the app connected it is authoritative, so
+// tell it about the poke ("poke:req") and ask it to resend state + plans
+// ("sync:req"); standalone, run the Wi-Fi sync (relay + prices) on the poll
+// task.
+void actionSyncNow(float nowSec) {
+  static const char* const POKE_LINES[] = {
+    "boop!", "hehe!", "hi hi hi!", "that tickles!", "wheee!"
+  };
+  static uint8_t pokeLine = 0;
+  actionCycleReaction(nowSec);
+  ui::enqueueToast(POKE_LINES[pokeLine]);
+  pokeLine = (pokeLine + 1) % (sizeof(POKE_LINES) / sizeof(POKE_LINES[0]));
+  if (appConnected) {
+    pCharacteristic->setValue("poke:req");
+    pCharacteristic->notify();
+    pCharacteristic->setValue("sync:req");
+    pCharacteristic->notify();
+    blePushState(pet.state());   // restore the snapshot as the read value
+    Serial.println("BTN1: poke + sync requested from app");
+  } else {
+    syncRequested = true;
+    Serial.println("BTN1: poke + Wi-Fi sync requested");
+  }
 }
 
 // Menu "Feed pet": the app is authoritative — ask it for a feed (it will

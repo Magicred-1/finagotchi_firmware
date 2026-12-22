@@ -247,6 +247,9 @@ void onBack() {
   } else if (act == g_ui.createScreen) {
     uiScreenCreateBack();
     Serial.println("BACK: create back");
+  } else if (act == g_ui.petScreen) {
+    // Nothing to go back to from the pet: holding the crown here pokes it.
+    if (g_ui.actions.syncNow) g_ui.actions.syncNow(millis() / 1000.0f);
   }
 }
 
