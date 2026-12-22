@@ -1,0 +1,50 @@
+# The four firmware builds, shared by the CI and release workflows.
+name: Build firmware
+description: Build every env; PlatformIO packages are cached between runs.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Cache PlatformIO packages
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.platformio
+          ~/.platformio-c5
+        key: pio-${{ hashFiles('platformio.ini') }}
+
+    - name: Install PlatformIO
+      shell: bash
+      run: pip install platformio==6.2.0
+
+    # src/config.h is gitignored (local Wi-Fi creds): CI and release builds use
+    # the credential-free example, so no developer network ever ships in a
+    # consumer image and the build doesn't fail on the missing header.
+    - name: Use the credential-free config
+      shell: bash
+      run: cp src/config.h.example src/config.h
+
+    - name: Build all envs
+      shell: bash
+      run: |
+        set +e
+        pio run -e esp32-s3 -e esp32-s3-sim -e pcb-v1 > build.log 2>&1
+        STATUS=$?
+        # PCB V2.3 (ESP32-C5) builds on the pioarduino platform, which
+        # installs packages under the same names as the S3 platform: keep
+        # it in its own core dir so the two toolchains never overwrite
+        # each other, and in its own build dir (.pio/build-c5), because
+        # PlatformIO wipes a shared build dir when the core dir changes.
+        if [ "$STATUS" -eq 0 ]; then
+          tools/pio-c5.sh run -e pcb-v23 >> build.log 2>&1
+          STATUS=$?
+        fi
+        cat build.log
+        if [ "$STATUS" -ne 0 ]; then
+          tail -n 60 build.log | while IFS= read -r LINE; do echo "::error::$LINE"; done
+          exit "$STATUS"
+        fi

@@ -64,6 +64,12 @@ void uiGroupSet(lv_obj_t* const* objs, uint8_t n, bool keepFocus);
 // display.cpp
 void uiDisplayInit(TFT_eSPI* tft);
 
+// celebrate.cpp — the full-screen level-up / streak moment on lv_layer_top.
+enum class Celebration : uint8_t { None, Stage, Streak };
+void uiCelebrateShow(Celebration kind, uint32_t value);
+bool uiCelebrateActive();
+bool uiCelebrateDismiss();   // false in its first moment, when it can't be closed
+
 // input.cpp
 void uiInputInit();
 void uiInputUpdate();   // poll buttons; called from ui::update()
@@ -78,6 +84,7 @@ void uiScreenPetSetConnected(bool connected);
 void uiScreenPetSetBattery(int pct);     // <0 hides (USB power)
 void uiScreenPetSetWifiOnline(bool online);  // Wi-Fi glyph, top-right
 void uiScreenPetToast(const char* text, bool reward); // toasts ride lv_layer_top()
+void uiScreenPetSay(const char* text, bool party);  // bottom line, ~2 s
 void uiScreenPetPlansChanged();          // next-buy chip refresh
 void uiScreenPetTick();                  // 1 s countdown refresh
 

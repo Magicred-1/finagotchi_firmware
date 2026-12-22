@@ -40,6 +40,9 @@ const Step PAT_CLICK[]   = { {4000, 8},  {0, 17},  {0, 0} };
 const Step PAT_CONFIRM[] = { {2600, 35}, {0, 40},  {0, 0} };
 const Step PAT_BACK[]    = { {1800, 30}, {0, 0} };
 const Step PAT_CHIME[]   = { {2620, 60}, {3300, 60}, {0, 0} };
+const Step PAT_PURR[]    = { {2620, 28}, {0, 30}, {3300, 28}, {0, 30}, {3930, 45}, {0, 0} };
+const Step PAT_FANFARE[] = { {2620, 70}, {0, 25}, {3300, 70}, {0, 25}, {3930, 70}, {0, 40},
+                             {5240, 150}, {0, 0} };
 
 const Step* active = nullptr;
 uint8_t  stepIdx = 0;
@@ -106,6 +109,8 @@ void click()   { play(PAT_CLICK, 18); }
 void confirm() { play(PAT_CONFIRM, 35); }
 void back()    { play(PAT_BACK, 25); }
 void chime()   { play(PAT_CHIME, 50); }
+void purr()    { play(PAT_PURR, 40); }
+void fanfare() { play(PAT_FANFARE, 90); }
 
 void stop() {
   active = nullptr;
@@ -134,6 +139,8 @@ void click() {}
 void confirm() {}
 void back() {}
 void chime() {}
+void purr() {}
+void fanfare() {}
 void stop() {}
 void setMuted(bool) {}
 bool muted() { return false; }

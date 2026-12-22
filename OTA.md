@@ -199,7 +199,14 @@ Flow:
 
 ## 7. CI / release flow — DONE
 
-`.github/workflows/release.yml`, on tag `fw-v*`:
+- `.github/workflows/build.yml` builds all four envs on every push and pull
+  request.
+- `.github/workflows/auto-release.yml`: when `src/version.h` changes on `main`
+  to a version newer than the last tag, and `release-notes/<version>.md`
+  exists, it tags `fw-v<version>` and runs the release. No manual tag, no
+  extra secret. Pushing a `fw-v*` tag by hand still works.
+
+`.github/workflows/release.yml`, for that tag:
 1. `pio run -e esp32-s3 -e esp32-s3-sim -e pcb-v1`, then
    `tools/pio-c5.sh run -e pcb-v23` (the ESP32-C5 platform gets its own core
    dir and build dir, `.pio/build-c5`)

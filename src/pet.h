@@ -133,6 +133,10 @@ public:
   static int sceneThemeForName(const char* name);   // -1 when unknown
   static constexpr uint8_t kSceneThemeCount = 6;
 
+  // A poke: the body squashes and springs back, the eyes squint happily and
+  // hearts float up. `combo` counts pokes in a row (1-5) and adds hearts.
+  void poke(uint8_t combo, float nowSec);
+
   // dca:hit celebration: LevelUpAnimation sparkle burst.
   void sparkleBurst(float nowSec) { burstT = nowSec; }
 
@@ -198,6 +202,8 @@ private:
   PetReaction reaction = PetReaction::REACT_NONE;
   float     reactT = -10.0f;
   float     burstT = -10.0f;
+  float     pokeT = -10.0f;
+  uint8_t   pokeCombo = 0;
 
   enum class AmbientActivity : uint8_t { NONE, SLEEP, GAME };
   bool      ambientEnabled = true;
@@ -260,6 +266,8 @@ private:
   void  drawItem(const Anchor& an);   // anchored accessory artwork
   void  drawShirt(float cx, float cy);  // fitted tee from the body contour
   void  drawBurst(float nowSec, float cx, float cy);
+  void  drawHearts(float nowSec, float cx, float cy);
+  void  fillHeart(float x, float y, float half, uint16_t color);
   void  drawBackdrop();               // sky.h, offset to the sprite
   void  drawShadow(float nowSec, float cx, float rScale);  // PetCanvas groundShadow
   void  drawShine(const Pose& p, float rotC, float rotS, float scale, float cx, float cy);

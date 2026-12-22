@@ -139,6 +139,30 @@ void displayWake() {
   Serial.println("DISPLAY: awake");
 }
 
+// --- celebrations -------------------------------------------------------------
+
+uint8_t  stagePending = 0;    // 0 = none
+uint32_t streakPending = 0;
+
+// They wait for the home screen, so a sync from the app never cuts into a
+// menu, a game or a pairing code. A sleeping display stays asleep (a streak
+// ticks over at midnight): the moment is there when the device is woken.
+void celebrateWhenHome() {
+  if (uiCelebrateActive()) { afkLastActivity = millis(); return; }
+  if (displayOff || (!stagePending && !streakPending)) return;
+  if (lv_screen_active() != g_ui.petScreen || !lv_obj_is_hidden(passkeyBox) ||
+      !lv_obj_is_hidden(wifiSetupBox)) return;
+  afkLastActivity = millis();
+  if (afkOn) afkExit();
+  if (stagePending) {
+    uiCelebrateShow(Celebration::Stage, stagePending);
+    stagePending = 0;
+  } else {
+    uiCelebrateShow(Celebration::Streak, streakPending);
+    streakPending = 0;
+  }
+}
+
 } // namespace
 
 void uiGroupSet(lv_obj_t* const* objs, uint8_t n, bool keepFocus) {
@@ -186,6 +210,7 @@ void ui::begin(TFT_eSPI* tft, FinagotchiPet* pet, const Actions& actions) {
 
 void ui::update() {
   uiInputUpdate();
+  celebrateWhenHome();
   if (displayOff) {
     delay(20);
     return;
@@ -292,10 +317,16 @@ void ui::enqueueRewardToast(const char* text) {
   uiScreenPetToast(text, true);   // dca:hit: app amber, the "magic moment"
 }
 
+void ui::petSays(const char* text, bool party) {
+  if (g_ui.ready) uiScreenPetSay(text, party);
+}
+
 void ui::celebrateStage(uint8_t subStage) {
-  char text[40];
-  snprintf(text, sizeof(text), "Hello, %s!", uiStageName(subStage));
-  enqueueRewardToast(text);
+  if (g_ui.ready) stagePending = subStage;
+}
+
+void ui::celebrateStreak(uint32_t days) {
+  if (g_ui.ready) streakPending = days;
 }
 
 void ui::setMenuAccessory(const char* name) {
@@ -434,8 +465,15 @@ bool ui::screenSleeping() {
 
 bool ui::afkInput() {
   afkLastActivity = millis();
+  if (uiCelebrateActive()) {   // any input closes the card and does nothing else
+    uiCelebrateDismiss();
+    return true;
+  }
   bool woke = displayOff || afkOn;
   if (displayOff) displayWake();
-  if (afkOn) afkExit();
+  if (afkOn) {
+    afkExit();
+    g_ui.pet->react(PetReaction::REACT_JUMP, millis() / 1000.0f);   // happy to see you
+  }
   return woke;   // this input only woke the device — swallow the action
 }

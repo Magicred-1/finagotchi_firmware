@@ -15,6 +15,8 @@ void click();     // crown detent tick: 4 kHz blip + short PWM motor tap
 void confirm();   // crown push / action: mid beep + tap
 void back();      // crown long-push or optional cancel switch: low short blip
 void chime();     // boot/wake: two-tone up-chime + tap
+void purr();      // the pet was poked: three rising blips + tap
+void fanfare();   // level up or a longer streak: four notes + a longer tap
 void stop();      // silence both outputs and drive them LOW
 
 // One switch for buzzer + motor (menu "Sound" row; main.cpp persists it).

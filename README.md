@@ -97,3 +97,11 @@ The token flow above is the supported standalone sync path.
 - When the app reconnects over BLE, all polling pauses and the app is
   authoritative again (it may resend `dca:count:`/`dca:plan:` and any
   missed `dca:hit:` events).
+
+## Releasing
+
+Bump `FW_VERSION` in `src/version.h`, add `release-notes/<version>.md`, and
+get both onto `main`. GitHub Actions tags `fw-v<version>`, builds the four
+envs and publishes the release, which the web flasher picks up by itself.
+Over-the-air updates also need the release's `manifest-snippet.json` entries
+in the API's `data/firmware.json` (OTA.md §3).

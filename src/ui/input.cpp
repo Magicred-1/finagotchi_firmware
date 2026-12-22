@@ -254,6 +254,12 @@ void onBack() {
 }
 
 #ifdef FINAGOTCHI_PCB_V1
+// Back on the pet screen is a poke, so it sounds happy instead of "go back".
+void backFeedback() {
+  if (lv_screen_active() == g_ui.petScreen) feedback::purr();
+  else feedback::back();
+}
+
 // Crown CCW = previous card/row/option. Lists wrap; Back handles exits.
 void onNavPrev() {
   if (uiScreenGamesActive()) { uiScreenGamesPrev(); return; }
@@ -407,13 +413,13 @@ void uiInputUpdate() {
   bool pushShort   = handleButton(btnPush, pushLong);
   bool cancelShort = handleButton(btnCancel, cancelLong);
 
-  if (cancelShort && !ui::afkInput()) { feedback::back(); onBack(); }
+  if (cancelShort && !ui::afkInput()) { backFeedback(); onBack(); }
   if (pushShort && !ui::afkInput()) {
     feedback::confirm();
     onConfirm(nowSec);
   }
   if (pushLong && !ui::afkInput()) {
-    feedback::back();
+    backFeedback();
     onBack();
   }
   if (cancelLong && !ui::afkInput()) {

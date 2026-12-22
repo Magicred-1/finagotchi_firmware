@@ -590,6 +590,12 @@ void FinagotchiPet::react(PetReaction r, float nowSec) {
   reactT = nowSec;
 }
 
+void FinagotchiPet::poke(uint8_t combo, float nowSec) {
+  if (activity != AmbientActivity::NONE) activityStop(nowSec);
+  pokeCombo = combo < 1 ? 1 : (combo > 5 ? 5 : combo);
+  pokeT = nowSec;
+}
+
 void FinagotchiPet::activityStop(float nowSec) {
   if (activityMoodOwned) {
     activityMoodOwned = false;
@@ -1162,6 +1168,39 @@ void FinagotchiPet::drawBurst(float nowSec, float cx, float cy) {
   }
 }
 
+void FinagotchiPet::fillHeart(float x, float y, float half, uint16_t color) {
+  float xs[16], ys[16];
+  for (int i = 0; i < 16; i++) {
+    const float t = static_cast<float>(i) / 16.0f * TWO_PI;
+    const float s = sinf(t);
+    xs[i] = x + half * s * s * s;
+    ys[i] = y - half * (13.0f * cosf(t) - 5.0f * cosf(2 * t) - 2.0f * cosf(3 * t) - cosf(4 * t)) / 16.0f;
+  }
+  fillPolyN(xs, ys, 16, color);
+}
+
+// Hearts leave the pet's head one after another, sway upward and shrink away.
+void FinagotchiPet::drawHearts(float nowSec, float cx, float cy) {
+  const float age = nowSec - pokeT;
+  if (age < 0.0f || age > 1.6f) return;
+  const int count = 2 + pokeCombo;   // 3 to 7
+  const uint16_t pink = spr->color565(0xF3, 0x6F, 0x7C);   // the heart icon's colour
+  const uint16_t white = spr->color565(0xF6, 0xFA, 0xFF);
+  for (int i = 0; i < count; i++) {
+    const float k = (age - 0.08f * i) / 1.0f;
+    if (k <= 0.0f || k >= 1.0f) continue;
+    // Fan out over the top of the head, alternating sides.
+    const float side = (i & 1) ? 1.0f : -1.0f;
+    const float lane = 0.18f + 0.14f * static_cast<float>((i + 1) / 2);
+    const float x = cx + side * R * lane + sinf(k * 7.0f + i) * R * 0.04f;
+    const float y = cy - R * (0.28f + 0.50f * easeOutCubic(k)) + (i % 3) * R * 0.05f;
+    const float size = R * (0.075f + 0.02f * (i % 2)) * (k < 0.75f ? 1.0f : (1.0f - k) * 4.0f);
+    if (size < 1.5f) continue;
+    fillHeart(x, y, size + 2.0f, white);
+    fillHeart(x, y, size, pink);
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 // The part of the shared sky that lies behind the sprite.
@@ -1312,6 +1351,17 @@ void FinagotchiPet::render(float nowSec) {
     if (mk < 1.0f) mo = mixLife(lifeAt(from, nowSec), mo, easeOutQuint(clampf(mk)));
   }
 
+  // A poke squashes the body, which wobbles back; the eyes close in a smile.
+  const float poked = nowSec - pokeT;
+  if (poked >= 0.0f && poked < 0.7f) {
+    const float squash = cosf(poked * 19.0f) * expf(-poked * 6.0f);
+    mo.sx *= 1.0f + 0.17f * squash;
+    mo.sy *= 1.0f - 0.17f * squash;
+    const float open = lerpf(0.14f, 1.0f, clampf((poked - 0.45f) / 0.25f));
+    mo.open[0] *= open;
+    mo.open[1] *= open;
+  }
+
   float gazeYaw = lerpf(pose.gazeYaw, lkYaw, lkMix) + dYaw + mo.dYaw;
   float gazePitch = lerpf(pose.gazePitch, lkPitch, lkMix) + dPitch + mo.dPitch;
   float gazeRoll = pose.gazeRoll + dRoll + mo.dRoll;
@@ -1410,6 +1460,7 @@ void FinagotchiPet::render(float nowSec) {
   drawOverlay(mo.overlay, nowSec, cx, cy, eyeX[0], eyeY[0], eyesOk);
   drawActivity(nowSec, cx, cy);
   drawBurst(nowSec, cx, cy);
+  drawHearts(nowSec, cx, cy);
   // No pushSprite: the sprite holds ONLY the pet scene. The LVGL UI layer
   // binds this framebuffer to a canvas and its flush owns the panel.
 }

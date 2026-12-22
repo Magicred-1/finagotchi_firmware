@@ -413,6 +413,20 @@ PetState petStateForStage(int n) {
   return numMap[static_cast<size_t>(n - 1)];
 }
 
+// The streak length already celebrated (NVS "fina"/"strkseen"). A longer one
+// gets a moment on screen; a broken one (0 or 1) starts the count again, and a
+// smaller number from a second source is ignored so nothing repeats.
+uint32_t streakSeen = 0;
+
+void noteStreak() {
+  if (streak <= streakSeen && (streak > 1 || streak == streakSeen)) return;
+  if (streak > streakSeen && streak >= 2) ui::celebrateStreak(streak);
+  streakSeen = streak;
+  prefs.begin("fina", false);
+  prefs.putUInt("strkseen", streakSeen);
+  prefs.end();
+}
+
 // Sets the 1-12 stage and the body that goes with it, and saves it. Only a
 // change is written, so repeated syncs cost no flash wear.
 void setGrowth(int n, float nowSec) {
@@ -459,6 +473,7 @@ void applySnapshot(PetState state, int sub, uint32_t s, uint8_t m, uint32_t p, u
   prefs.putUInt("points", points);
   prefs.putUChar("happy", happiness);
   prefs.end();
+  noteStreak();
   blePushState(pet.state());
 }
 
@@ -584,6 +599,7 @@ void handleCommand(const char* cmd) {
         prefs.putUInt("lastDay", static_cast<uint32_t>(ti.tm_year + 1900) * 400 + static_cast<uint32_t>(ti.tm_yday));
     }
     prefs.end();
+    noteStreak();
     blePushState(pet.state());
   }
   else if (strncmp(cmd, "dca:count:", 10) == 0) {
@@ -1425,7 +1441,8 @@ void actionCycleReaction(float nowSec) {
 }
 
 // Confirm on the pet screen: poke the pet, and sync while we're at it. It
-// reacts and says something. With the app connected it is authoritative, so
+// squashes, sends up hearts and says something; pokes in a row build up to a
+// spin and then a party. With the app connected it is authoritative, so
 // tell it about the poke ("poke:req") and ask it to resend state + plans
 // ("sync:req"); standalone, run the Wi-Fi sync (relay + prices) on the poll
 // task.
@@ -1434,9 +1451,25 @@ void actionSyncNow(float nowSec) {
     "boop!", "hehe!", "hi hi hi!", "that tickles!", "wheee!"
   };
   static uint8_t pokeLine = 0;
-  actionCycleReaction(nowSec);
-  ui::enqueueToast(POKE_LINES[pokeLine]);
-  pokeLine = (pokeLine + 1) % (sizeof(POKE_LINES) / sizeof(POKE_LINES[0]));
+  static uint8_t combo = 0;          // pokes in a row, 1-5
+  static uint32_t lastPokeMs = 0;
+  const uint32_t now = millis();
+  combo = (combo && combo < 5 && now - lastPokeMs < 3000) ? combo + 1 : 1;
+  lastPokeMs = now;
+
+  if (combo == 5) {
+    pet.react(PetReaction::REACT_DANCE, nowSec);
+    pet.sparkleBurst(nowSec);
+    ui::petSays("best friends!", true);
+  } else if (combo == 3) {
+    pet.react(PetReaction::REACT_SPIN, nowSec);
+    ui::petSays("so dizzy!");
+  } else {
+    actionCycleReaction(nowSec);
+    ui::petSays(POKE_LINES[pokeLine]);
+    pokeLine = (pokeLine + 1) % (sizeof(POKE_LINES) / sizeof(POKE_LINES[0]));
+  }
+  pet.poke(combo, nowSec);
   if (appConnected) {
     pCharacteristic->setValue("poke:req");
     pCharacteristic->notify();
@@ -1978,6 +2011,7 @@ void loadStats() {
   points = prefs.getUInt("points", 0);
   happiness = prefs.getUChar("happy", 50);
   serverLinked = prefs.getUChar("srvlink", 0) != 0;
+  streakSeen = prefs.getUInt("strkseen", streak);
   uint8_t sub = prefs.getUChar("sub", 0);
   petOwned = sub >= 1 && sub <= 12;
   if (petOwned) subStage = sub;
@@ -2018,6 +2052,7 @@ void updateStreakFromTime() {
   if (s != streak) {
     streak = s;
     Serial.printf("Streak -> %lu\n", static_cast<unsigned long>(streak));
+    noteStreak();
     blePushState(pet.state());
   }
 }

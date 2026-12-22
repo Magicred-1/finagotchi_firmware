@@ -1,0 +1,62 @@
+# Releasing is one change: bump FW_VERSION in src/version.h, add
+# release-notes/<version>.md, and get it onto main. This tags fw-v<version> and
+# runs the release workflow. A version that is already tagged, or that is not
+# newer than the latest tag, is left alone.
+#
+# The tag is pushed with the workflow's own token, which by design does not
+# trigger "on: push: tags", so the release workflow is called directly.
+name: firmware auto release
+
+on:
+  push:
+    branches: [main]
+    paths: [src/version.h]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware-auto-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0   # all tags, to compare versions
+
+      - name: Tag a new version
+        id: tag
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/.*FW_VERSION = "\([^"]*\)".*/\1/p' src/version.h)
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::FW_VERSION is not x.y.z: '$VERSION'"; exit 1
+          fi
+          TAG="fw-v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG already exists: nothing to release."; exit 0
+          fi
+          LATEST=$(git tag -l 'fw-v*' | sed 's/^fw-v//' | sort -V | tail -n 1)
+          if [ -n "$LATEST" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "::warning::$VERSION is older than fw-v$LATEST: not released."; exit 0
+          fi
+          if [ ! -f "release-notes/$VERSION.md" ]; then
+            echo "::error::Write release-notes/$VERSION.md first."; exit 1
+          fi
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}

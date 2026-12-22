@@ -213,6 +213,10 @@ lv_obj_t* uiScenePet(lv_obj_t* scr) {
 }
 
 void uiSceneFrame(float nowSec, bool asleep) {
+  if (uiCelebrateActive()) {   // the card covers the scene; its pet keeps eyes open
+    buddiesBlink = false;
+    return;
+  }
   lv_obj_t* scr = lv_screen_active();
   SceneState* s = stateOf(scr);
   if (!s) return;

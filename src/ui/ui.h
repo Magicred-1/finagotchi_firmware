@@ -72,12 +72,18 @@ void setEpoch(uint32_t epoch);
 // SOL/USD rate for the amount unit toggle; <= 0 = unknown (USD only).
 void setSolUsd(float rate);
 
+// The pet says something on the bottom line of the home screen for a moment,
+// so it never covers the pet. `party` = the amber version.
+void petSays(const char* text, bool party = false);
+
 // Gain/status toast ("+n TICKER", "synced", ...), floats up and fades.
 // Reward variant is app amber — the dca:hit "magic moment".
 void enqueueToast(const char* text);
 void enqueueRewardToast(const char* text);
-// The pet reached a new one of the 12 stages.
+// The pet reached a new one of the 12 stages, or the day streak grew. Both get
+// a full-screen moment the next time the home screen shows.
 void celebrateStage(uint8_t subStage);
+void celebrateStreak(uint32_t days);
 
 // Owner's Solana wallet (base58) for the Wallet screen; "" = not linked yet.
 // Comes from the app (BLE wallet:) or the cloud state sync; main.cpp persists it.

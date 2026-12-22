@@ -4,8 +4,10 @@
   - name (or life stage) at the top, with the 12 growth steps along the bezel;
     the same dots run as a light while the device waits for the phone
   - Wi-Fi and battery at the shoulders
-  - streak / points / happiness on the cloud floor
-  - under them one line that takes turns: next buys, then how to open the menu
+  - streak / points / happiness on the cloud floor; new points count up and
+    a "+n" floats off them
+  - under them one line that takes turns: next buys, how to open the menu and
+    how to pet it; a poked pet answers there
   - toasts on lv_layer_top, so they show over every screen
 
   Nothing covers the pet: all text stays above it or on the floor below.
@@ -17,11 +19,14 @@ namespace {
 
 constexpr int32_t LINE_W = 138;      // visible width at the bottom line
 constexpr int8_t  LINE_HINT = -1;
+constexpr int8_t  LINE_POKE = -2;
 
 #ifdef FINAGOTCHI_PCB_V1
 const char* const MENU_HINT = "Turn the crown for more";
+const char* const POKE_HINT = "Hold the crown to say hi";
 #else
 const char* const MENU_HINT = "Right button for more";
+const char* const POKE_HINT = "Hold left to say hi";
 #endif
 
 lv_obj_t* petScr;
@@ -32,6 +37,7 @@ lv_obj_t* statLabel[3];      // streak, points, happiness
 lv_obj_t* heartIcon;
 lv_obj_t* line;
 lv_timer_t* lineTimer;
+lv_timer_t* sayTimer;   // running while the pet's own words hold the line
 lv_obj_t* toast;
 
 int8_t  lineSlot = LINE_HINT;        // plan shown in the bottom line
@@ -54,6 +60,7 @@ void nameFill() {
 // --- bottom line -----------------------------------------------------------------
 
 void lineStyle(bool overdue) {
+  lv_obj_set_style_bg_color(line, UI_COL_REWARD, 0);
   lv_obj_set_style_bg_opa(line, overdue ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   lv_obj_set_style_text_color(line, overdue ? UI_COL_ON_REWARD : UI_COL_INK_MUTED, 0);
 }
@@ -63,14 +70,15 @@ void lineText(const char* text) {
 }
 
 void lineFill() {
+  if (sayTimer) return;
   if (waiting) {
     lineStyle(false);
     lineText("Open the app to pair");
     return;
   }
-  if (lineSlot == LINE_HINT || lineSlot >= g_ui.planCount) {
+  if (lineSlot < 0 || lineSlot >= g_ui.planCount) {
     lineStyle(false);
-    lineText(MENU_HINT);
+    lineText(lineSlot == LINE_POKE ? POKE_HINT : MENU_HINT);
     return;
   }
   const DcaPlan& p = g_ui.plans[lineSlot];
@@ -90,14 +98,25 @@ void lineFill() {
   lineText(buf);
 }
 
-// Next enabled plan, then the menu hint, then around again.
+// The enabled plans, then the two hints, then around again.
 void lineRotate(lv_timer_t*) {
+  if (sayTimer) return;
   int8_t before = lineSlot;
-  int8_t next = lineSlot + 1;
-  while (next < g_ui.planCount && !g_ui.plans[next].enabled) next++;
-  lineSlot = next < g_ui.planCount ? next : LINE_HINT;
+  if (lineSlot == LINE_HINT) {
+    lineSlot = LINE_POKE;
+  } else {
+    int8_t next = lineSlot == LINE_POKE ? 0 : lineSlot + 1;
+    while (next < g_ui.planCount && !g_ui.plans[next].enabled) next++;
+    lineSlot = next < g_ui.planCount ? next : LINE_HINT;
+  }
   lineFill();
   if (lineSlot != before && !waiting) uiPopIn(line, 6);
+}
+
+void sayDone(lv_timer_t*) {
+  sayTimer = nullptr;   // one-shot: LVGL deletes it after this call
+  lineFill();
+  lv_timer_reset(lineTimer);
 }
 
 // --- toasts ------------------------------------------------------------------------
@@ -117,6 +136,52 @@ void statSet(uint8_t i, const char* text) {
   if (strcmp(lv_label_get_text(statLabel[i]), text) == 0) return;
   lv_label_set_text(statLabel[i], text);
   uiNudge(statLabel[i], -3);
+}
+
+// --- new points -----------------------------------------------------------------
+
+void countPoints(void*, int32_t v) {
+  char val[12];
+  uiFmtVal(static_cast<uint32_t>(v), val, sizeof(val));
+  lv_label_set_text(statLabel[1], val);
+}
+
+void gainMove(void* o, int32_t v) { lv_obj_set_y(static_cast<lv_obj_t*>(o), v); }
+void gainDone(lv_anim_t* a) { lv_obj_delete_async(static_cast<lv_obj_t*>(a->var)); }
+
+// The total rolls up while "+n" rises off the star.
+void pointsGained(uint32_t from, uint32_t to) {
+  lv_anim_t count;
+  lv_anim_init(&count);
+  lv_anim_set_var(&count, statLabel[1]);
+  lv_anim_set_values(&count, static_cast<int32_t>(from), static_cast<int32_t>(to));
+  lv_anim_set_duration(&count, 700);
+  lv_anim_set_path_cb(&count, lv_anim_path_ease_out);
+  lv_anim_set_exec_cb(&count, countPoints);
+  lv_anim_start(&count);
+
+  lv_obj_t* gain = uiLabel(petScr, &dm_sans_14, UI_COL_ON_REWARD);
+  lv_obj_set_style_bg_color(gain, UI_COL_REWARD, 0);
+  lv_obj_set_style_bg_opa(gain, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(gain, UI_RADIUS_PILL, 0);
+  lv_obj_set_style_pad_hor(gain, 8, 0);
+  lv_obj_set_style_pad_ver(gain, 1, 0);
+  char val[12], buf[16];
+  uiFmtVal(to - from, val, sizeof(val));
+  snprintf(buf, sizeof(buf), "+%s", val);
+  lv_label_set_text(gain, buf);
+  lv_obj_set_pos(gain, 94, 164);
+
+  lv_anim_t rise;
+  lv_anim_init(&rise);
+  lv_anim_set_var(&rise, gain);
+  lv_anim_set_values(&rise, 164, 134);
+  lv_anim_set_duration(&rise, 1100);
+  lv_anim_set_path_cb(&rise, lv_anim_path_ease_out);
+  lv_anim_set_exec_cb(&rise, gainMove);
+  lv_anim_set_completed_cb(&rise, gainDone);
+  lv_anim_start(&rise);
+  uiNudge(heartIcon, -3);
 }
 
 } // namespace
@@ -175,8 +240,18 @@ void uiScreenPetSetStats(uint32_t streakDays, uint32_t points, uint8_t happiness
   uiFmtVal(streakDays, val, sizeof(val));
   snprintf(buf, sizeof(buf), "%sd", val);
   statSet(0, buf);
-  uiFmtVal(points, val, sizeof(val));
-  statSet(1, val);
+  // The first totals after a boot are just what was saved, not a gain.
+  static uint32_t shownPoints = 0;
+  static bool havePoints = false;
+  if (havePoints && points > shownPoints) {
+    pointsGained(shownPoints, points);
+  } else if (!havePoints || points != shownPoints) {
+    lv_anim_delete(statLabel[1], countPoints);
+    uiFmtVal(points, val, sizeof(val));
+    statSet(1, val);
+  }
+  shownPoints = points;
+  havePoints = true;
   uint8_t happy = happiness > 100 ? 100 : happiness;
   snprintf(buf, sizeof(buf), "%u%%", static_cast<unsigned>(happy));
   statSet(2, buf);
@@ -273,9 +348,24 @@ void uiScreenPetToast(const char* text, bool reward) {
   lv_anim_start(&out);
 }
 
+void uiScreenPetSay(const char* text, bool party) {
+  if (sayTimer) lv_timer_delete(sayTimer);
+  sayTimer = lv_timer_create(sayDone, 2200, nullptr);
+  lv_timer_set_repeat_count(sayTimer, 1);
+
+  char msg[24];
+  strlcpy(msg, text, sizeof(msg));
+  if (msg[0] >= 'a' && msg[0] <= 'z') msg[0] -= 'a' - 'A';
+  lv_obj_set_style_bg_color(line, party ? UI_COL_REWARD : UI_COL_PRIMARY, 0);
+  lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+  lv_obj_set_style_text_color(line, party ? UI_COL_ON_REWARD : UI_COL_ON_PRIMARY, 0);
+  lv_label_set_text(line, msg);
+  uiPopIn(line, 10);
+}
+
 void uiScreenPetPlansChanged() {
   if (lineSlot >= g_ui.planCount) lineSlot = LINE_HINT;
-  if (lineSlot == LINE_HINT && g_ui.planCount > 0) lineSlot = 0;
+  if (lineSlot < 0 && g_ui.planCount > 0) lineSlot = 0;
   lineFill();
   lv_timer_reset(lineTimer);
 }

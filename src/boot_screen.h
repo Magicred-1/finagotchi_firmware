@@ -1,8 +1,9 @@
 /*
-  boot_screen.h — the two moments without LVGL: the splash at power-on and
-  update mode. Same sky and typeface as the interface, composed a few rows at
-  a time in a small buffer that is freed again, so nothing flickers and the
-  update's TLS heap stays free.
+  boot_screen.h — the two moments without LVGL: the splash at power-on (the
+  app's launch animation: the brand symbol on navy) and update mode (the
+  interface's sky). Both are composed a few rows at a time in a small buffer
+  that is freed again, so nothing flickers and the update's TLS heap stays
+  free.
 */
 
 #pragma once
