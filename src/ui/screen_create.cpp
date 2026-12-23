@@ -16,7 +16,9 @@ namespace {
 
 enum Page : uint8_t { PAGE_TOKEN, PAGE_AMOUNT, PAGE_FREQ, PAGE_SUMMARY };
 
-const float AMOUNTS[] = { 0.01f, 0.05f, 0.1f, 0.25f };
+// The app's ready-made amounts, in dollars. The app's device request carries
+// SOL and turns it back into dollars, so they are converted on the way out.
+const float AMOUNTS[] = { 10.0f, 20.0f, 50.0f, 100.0f };
 constexpr uint8_t AMOUNT_COUNT = 4;
 struct Freq { const char* name; const char* each; uint32_t sec; };
 const Freq FREQS[] = {
@@ -86,7 +88,7 @@ void fillOptions() {
       strlcpy(buf, tickers[i], sizeof(buf));
     } else if (page == PAGE_AMOUNT) {
       image = &icon_coins;
-      snprintf(buf, sizeof(buf), "%.4g SOL", static_cast<double>(AMOUNTS[i]));
+      snprintf(buf, sizeof(buf), "$%.0f", static_cast<double>(AMOUNTS[i]));
     } else {
       strlcpy(buf, FREQS[i].name, sizeof(buf));
     }
@@ -112,22 +114,22 @@ void showPage(uint8_t p) {
   lv_obj_set_hidden(list, done);
   lv_obj_set_hidden(summary, !done);
 
-  static const char* const TITLES[] = { "Pick a token", "How much?", "How often?", "Your plan" };
+  static const char* const TITLES[] = { "What to eat?", "How much?", "How often?", "Meal plan" };
   lv_label_set_text(title, TITLES[page]);
   char buf[40] = "";
-  if (page == PAGE_AMOUNT) strlcpy(buf, tickers[tokenIdx], sizeof(buf));
+  if (page == PAGE_AMOUNT) snprintf(buf, sizeof(buf), "each meal of %s", tickers[tokenIdx]);
   else if (page == PAGE_FREQ)
-    snprintf(buf, sizeof(buf), "%.4g SOL of %s", static_cast<double>(AMOUNTS[amountIdx]), tickers[tokenIdx]);
+    snprintf(buf, sizeof(buf), "$%.0f of %s", static_cast<double>(AMOUNTS[amountIdx]), tickers[tokenIdx]);
   else if (page == PAGE_TOKEN) strlcpy(buf, "Step 1 of 3", sizeof(buf));
   lv_label_set_text(picked, buf);
 
   if (done) {
-    snprintf(buf, sizeof(buf), "%.4g SOL", static_cast<double>(AMOUNTS[amountIdx]));
+    snprintf(buf, sizeof(buf), "$%.0f", static_cast<double>(AMOUNTS[amountIdx]));
     lv_label_set_text(sumAmount, buf);
     snprintf(buf, sizeof(buf), "of %s %s", tickers[tokenIdx], FREQS[freqIdx].each);
     lv_label_set_text(sumPlan, buf);
     uiSceneDots(createScr, UiDots::Right, 0, 0);
-    uiSceneHintAction(createScr, "create it");
+    uiSceneHintAction(createScr, "send it");
     uiGroupSet(&createBtn, 1, false);
     uiPopIn(summary);
     return;
@@ -144,8 +146,12 @@ void confirmFocused() {
   if (!f) return;
   uiPress(f);
   if (f == createBtn) {
+    if (g_ui.solUsd <= 0.0f) {   // the app sends the rate when it connects
+      ui::enqueueToast("open the app first");
+      return;
+    }
     if (g_ui.actions.createPlan &&
-        g_ui.actions.createPlan(tickers[tokenIdx], AMOUNTS[amountIdx],
+        g_ui.actions.createPlan(tickers[tokenIdx], AMOUNTS[amountIdx] / g_ui.solUsd,
                                 FREQS[freqIdx].sec)) {
       uiScreenDcaShow();         // request is out: back to the portfolio
     }
@@ -183,15 +189,18 @@ void buildCreateScreen() {
     lv_obj_align(optText[i], LV_ALIGN_LEFT_MID, 62, 0);
   }
 
-  summary = uiBox(createScr, 196, 128);
+  summary = uiBox(createScr, 196, 140);
   uiCard(summary);
-  lv_obj_align(summary, LV_ALIGN_TOP_MID, 0, 56);
+  lv_obj_align(summary, LV_ALIGN_TOP_MID, 0, 46);
   sumAmount = uiLabel(summary, &dm_sans_28, UI_COL_INK);
-  lv_obj_align(sumAmount, LV_ALIGN_TOP_MID, 0, 8);
+  lv_obj_align(sumAmount, LV_ALIGN_TOP_MID, 0, 4);
   sumPlan = uiLabelBox(summary, &dm_sans_14, UI_COL_INK_MUTED, 180);
-  lv_obj_align(sumPlan, LV_ALIGN_TOP_MID, 0, 44);
-  createBtn = uiButton(summary, "Create plan", 148);
-  lv_obj_align(createBtn, LV_ALIGN_BOTTOM_MID, 0, -12);
+  lv_obj_align(sumPlan, LV_ALIGN_TOP_MID, 0, 39);
+  createBtn = uiButton(summary, "Send to app", 148);
+  lv_obj_align(createBtn, LV_ALIGN_TOP_MID, 0, 64);
+  lv_obj_t* note = uiLabel(summary, &dm_sans_12, UI_COL_INK_MUTED);
+  lv_label_set_text(note, "Not financial advice");
+  lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 107);
 
   uiSceneHint(createScr, "pick it");
 }

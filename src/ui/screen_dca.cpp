@@ -139,7 +139,7 @@ lv_obj_t* detailScr;
 lv_obj_t* col;                     // card column (child of listScr)
 lv_obj_t* wifiLabel;
 lv_obj_t* totalVal;
-lv_obj_t* totalSol;
+lv_obj_t* totalNote;
 lv_obj_t* card[kDcaMaxPlans];
 lv_obj_t* cardLogo[kDcaMaxPlans];    // lv_image (logo) — hidden for monograms
 lv_obj_t* cardChip[kDcaMaxPlans];    // monogram fallback circle label
@@ -205,20 +205,14 @@ void fillChip(lv_obj_t* chip, const char* ticker) {
   lv_obj_set_style_bg_color(chip, tokenColor(ticker), 0);
 }
 
-// Position value text, honoring the SOL/USD unit toggle ("--" unknown).
+// Position value text ("--" unknown).
 void fmtValue(const DcaPlan& p, char* buf, size_t n) {
   double usd = uiPlanValueUsd(p);
   if (usd <= 0.0) { strlcpy(buf, "--", n); return; }
-  if (g_ui.amountInSol && g_ui.solUsd > 0.0f) {
-    char q[12];
-    uiFmtQty(usd / static_cast<double>(g_ui.solUsd), q, sizeof(q));
-    snprintf(buf, n, "%s SOL", q);
-  } else {
-    uiFmtUsd(usd, buf, n);
-  }
+  uiFmtUsd(usd, buf, n);
 }
 
-// --- header: total portfolio value + SOL equivalent ----------------------------
+// --- header: what the plans' xStocks are worth ----------------------------------
 
 void headerFill() {
   if (!listScr) return;
@@ -236,13 +230,7 @@ void headerFill() {
   }
   lv_label_set_text(totalVal, buf);
 
-  if (anyPrice && g_ui.solUsd > 0.0f) {
-    snprintf(buf, sizeof(buf), "about %.2f SOL", total / static_cast<double>(g_ui.solUsd));
-    lv_label_set_text(totalSol, buf);
-    lv_obj_set_hidden(totalSol, false);
-  } else {
-    lv_obj_set_hidden(totalSol, true);
-  }
+  lv_obj_set_hidden(totalNote, !anyPrice);
 }
 
 // Fill one card from its plan slot.
@@ -361,11 +349,11 @@ void detailFill() {
 
   lv_label_set_text(pauseLabel, paused ? LV_SYMBOL_PLAY "  Resume" : LV_SYMBOL_PAUSE "  Pause");
   if (paused) {
-    strlcpy(buf, "No buys while paused", sizeof(buf));
+    strlcpy(buf, "No meals while paused", sizeof(buf));
   } else {
     char cd[12];
     uiFmtCountdown(p.nextBuyEpoch, g_ui.epoch, cd, sizeof(cd));
-    snprintf(buf, sizeof(buf), "Next buy %s", cd);
+    snprintf(buf, sizeof(buf), "Next meal %s", cd);
   }
   lv_label_set_text(dCountdown, buf);
   lv_obj_set_style_text_color(dCountdown, od ? UI_COL_REWARD : UI_COL_TEXT, 0);
@@ -398,7 +386,7 @@ lv_obj_t* buildDetailScreen() {
   lv_obj_set_style_bg_opa(stats, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(stats, UI_RADIUS_CARD, 0);
   lv_obj_align(stats, LV_ALIGN_TOP_MID, 0, 79);
-  static const char* const CAPTIONS[4] = { "each buy", "buys so far", "held", "worth" };
+  static const char* const CAPTIONS[4] = { "each meal", "meals so far", "held", "worth" };
   for (int i = 0; i < 4; i++) {
     int32_t x = i % 2 ? 46 : -46, y = i / 2 ? 37 : 5;
     dStatVal[i] = uiLabelBox(stats, &dm_sans_14, UI_COL_INK, 88);
@@ -428,16 +416,17 @@ lv_obj_t* buildListScreen() {
   uiScene(listScr, sky::Scene::LIST);
 
   lv_obj_t* title = uiLabel(listScr, &dm_sans_12, UI_COL_MUTED);
-  lv_label_set_text(title, "Portfolio");
+  lv_label_set_text(title, "Meal plans");
   lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
 
   totalVal = uiLabel(listScr, &dm_sans_28, UI_COL_TEXT);
   lv_label_set_text(totalVal, "$0.00");
   lv_obj_align(totalVal, LV_ALIGN_TOP_MID, 0, 22);
 
-  totalSol = uiLabel(listScr, &dm_sans_12, UI_COL_MUTED);
-  lv_obj_align(totalSol, LV_ALIGN_TOP_MID, 0, 56);
-  lv_obj_set_hidden(totalSol, true);
+  totalNote = uiLabel(listScr, &dm_sans_12, UI_COL_MUTED);
+  lv_label_set_text(totalNote, "in xStocks");
+  lv_obj_align(totalNote, LV_ALIGN_TOP_MID, 0, 56);
+  lv_obj_set_hidden(totalNote, true);
 
   wifiLabel = uiLabel(listScr, &dm_sans_12, UI_COL_PRIMARY);
   lv_label_set_text(wifiLabel, LV_SYMBOL_WIFI);
@@ -492,7 +481,7 @@ lv_obj_t* buildListScreen() {
   emptyLabel = uiLabel(listScr, &dm_sans_14, UI_COL_TEXT);
   lv_obj_set_width(emptyLabel, 180);
   lv_obj_set_style_text_align(emptyLabel, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text(emptyLabel, "Pick a token, an amount and how often to buy");
+  lv_label_set_text(emptyLabel, "Pick what it eats, how much and how often");
   lv_obj_align(emptyLabel, LV_ALIGN_TOP_MID, 0, 146);
 
   uiSceneHint(listScr, "open");
@@ -629,11 +618,6 @@ void uiScreenDcaPlansChanged() {
   uiScreenPetPlansChanged();
 }
 
-void uiScreenDcaHeaderChanged() {
-  headerFill();   // guards on listScr itself
-  if (g_ui.amountInSol) uiScreenDcaTick();   // SOL-denominated labels moved
-}
-
 void uiScreenDcaTick() {
   if (!listScr) return;
   for (size_t i = 0; i < g_ui.planCount; i++) cardFill(static_cast<uint8_t>(i));
@@ -650,13 +634,6 @@ void uiScreenDcaCloseDetail() {
   groupSetCards(true);
   if (from >= 0 && from < static_cast<int8_t>(g_ui.planCount)) lv_group_focus_obj(card[from]);
   lv_screen_load_anim(listScr, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 160, 0, false);
-}
-
-void uiScreenDcaToggleAmountUnit() {
-  if (g_ui.solUsd <= 0.0f) return;   // SOL mode needs the rate
-  g_ui.amountInSol = !g_ui.amountInSol;
-  uiScreenDcaTick();
-  uiScreenPetPlansChanged();   // the chip honors the unit too
 }
 
 bool uiScreenDcaFocusAdvance() {

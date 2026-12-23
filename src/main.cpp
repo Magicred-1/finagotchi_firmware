@@ -64,6 +64,7 @@
 #include "version.h"
 #include "ota.h"
 #include "pet.h"
+#include "poke.h"
 #include "feedback.h"
 #include "board.h"
 #include "power.h"
@@ -525,6 +526,12 @@ void handleCommand(const char* cmd) {
     else if (strcmp(name, "spin") == 0) r = PetReaction::REACT_SPIN;
     else if (strcmp(name, "glow") == 0) r = PetReaction::REACT_GLOW;
     else if (strcmp(name, "dance") == 0) r = PetReaction::REACT_DANCE;
+    // Poked or fed on the phone: the same face here. A meal stays a meal.
+    if (!pet.eating(nowSec) && r != PetReaction::REACT_NONE && r != PetReaction::REACT_GLOW) {
+      pet.showFace(r == PetReaction::REACT_JUMP ? PetFace::WOW
+                   : r == PetReaction::REACT_SPIN ? PetFace::DIZZY : PetFace::GIGGLE,
+                   1.6f, nowSec);
+    }
     pet.react(r, nowSec);
   }
   else if (strncmp(cmd, "look:", 5) == 0) {
@@ -680,9 +687,7 @@ void handleCommand(const char* cmd) {
     if (sscanf(cmd + 8, "%u:%6[A-Za-z0-9]", &n, tick) == 2) {
       char t[24];
       snprintf(t, sizeof(t), "+%u %s", n > 999 ? 999 : n, tick);
-      ui::enqueueRewardToast(t);   // a buy landed: amber celebration toast
-      pet.react(PetReaction::REACT_DANCE, nowSec);
-      pet.sparkleBurst(nowSec);
+      ui::petEats(tick, t);        // a buy landed: it eats the token, then says so
       Serial.printf("BLE: dca hit %s\n", t);
     }
   }
@@ -1446,34 +1451,23 @@ void actionCycleReaction(float nowSec) {
 }
 
 // Confirm on the pet screen: poke the pet, and sync while we're at it. It
-// squashes, sends up hearts and says something; pokes in a row build up to a
-// spin and then a party. With the app connected it is authoritative, so
-// tell it about the poke ("poke:req") and ask it to resend state + plans
-// ("sync:req"); standalone, run the Wi-Fi sync (relay + prices) on the poll
-// task.
+// squashes, sends up hearts, pulls a face and talks back; pokes in a row go
+// from boops to tickles, dizziness and a grumble (poke.h). With the app
+// connected it is authoritative, so tell it about the poke ("poke:req") and
+// ask it to resend state + plans ("sync:req"); standalone, run the Wi-Fi sync
+// (relay + prices) on the poll task.
 void actionSyncNow(float nowSec) {
-  static const char* const POKE_LINES[] = {
-    "boop!", "hehe!", "hi hi hi!", "that tickles!", "wheee!"
-  };
-  static uint8_t pokeLine = 0;
-  static uint8_t combo = 0;          // pokes in a row, 1-5
+  static uint8_t combo = 0;          // pokes in a row, 1-10
+  static uint8_t turn = 0;
   static uint32_t lastPokeMs = 0;
   const uint32_t now = millis();
-  combo = (combo && combo < 5 && now - lastPokeMs < 3000) ? combo + 1 : 1;
+  combo = (combo && combo < 10 && now - lastPokeMs < 3000) ? combo + 1 : 1;
   lastPokeMs = now;
 
-  if (combo == 5) {
-    pet.react(PetReaction::REACT_DANCE, nowSec);
-    pet.sparkleBurst(nowSec);
-    ui::petSays("best friends!", true);
-  } else if (combo == 3) {
-    pet.react(PetReaction::REACT_SPIN, nowSec);
-    ui::petSays("so dizzy!");
-  } else {
-    actionCycleReaction(nowSec);
-    ui::petSays(POKE_LINES[pokeLine]);
-    pokeLine = (pokeLine + 1) % (sizeof(POKE_LINES) / sizeof(POKE_LINES[0]));
-  }
+  const PokeAnswer a = pokeAnswer(combo, turn++);
+  pet.showFace(a.face, 2.0f, nowSec);
+  pet.react(a.react, nowSec);
+  ui::petSays(a.line);
   pet.poke(combo, nowSec);
   if (appConnected) {
     pCharacteristic->setValue("poke:req");
@@ -1488,19 +1482,19 @@ void actionSyncNow(float nowSec) {
   }
 }
 
-// Menu "Feed pet": the app is authoritative — ask it for a feed (it will
-// push the resulting happy:/points: back) and play a local reaction right
-// away so the device feels alive even before the answer lands.
+// Menu "Feed": the app is authoritative — ask it for a feed (it will push the
+// resulting happy:/points: back) and eat the snack right away. Without the app
+// nothing would be fed, so the pet asks for it instead.
 void actionFeedPet(float nowSec) {
-  pet.react(PetReaction::REACT_JUMP, nowSec);
   if (appConnected) {
     pCharacteristic->setValue("feed:req");
     pCharacteristic->notify();
     blePushState(pet.state());   // restore the snapshot as the read value
-    ui::enqueueToast("feeding...");
+    ui::petEats(nullptr, nullptr);
     Serial.println("Menu: feed requested from app");
   } else {
-    ui::enqueueToast("connect the app");
+    pet.showFace(PetFace::SAD, 2.5f, nowSec);
+    ui::petSays("Open the app to feed me.");
     Serial.println("Menu: feed requested (no app connected)");
   }
 }
@@ -1652,7 +1646,7 @@ bool actionCreatePlan(const char* ticker, float amountSol, uint32_t freqSec) {
     return false;
   }
   char req[40];
-  snprintf(req, sizeof(req), "dca:new:%s:%.4g:%lu", ticker,
+  snprintf(req, sizeof(req), "dca:new:%s:%.6g:%lu", ticker,
            static_cast<double>(amountSol), static_cast<unsigned long>(freqSec));
   pCharacteristic->setValue(req);
   pCharacteristic->notify();

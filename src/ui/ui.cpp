@@ -90,42 +90,25 @@ void secTick(lv_timer_t*) {
 // --- AFK sleep ----------------------------------------------------------------
 //
 // No screen switch: the current screen stays loaded (lock pad / OTA confirm /
-// menu all survive the nap) — the pet just goes sleepy behind floating "z"s on
-// lv_layer_top, and main.cpp dims the backlight + slows the scene on
-// ui::afkActive(). The waking input is consumed (see input.cpp) so a sleepy
+// menu all survive the nap) — the pet just dozes off (it draws its own Zzz),
+// and main.cpp dims the backlight + slows the scene on ui::afkActive(). The waking input is consumed (see input.cpp) so a sleepy
 // prod never triggers an action.
 
 uint32_t   afkLastActivity = 0;
 bool       afkOn = false;
 bool       displayOff = false;
 PetMoodId  afkStashMood = PetMoodId::MOOD_CALM;
-lv_obj_t*  afkZzz = nullptr;
-lv_timer_t* afkZzzTimer = nullptr;
-uint8_t    afkZzzPhase = 0;
-
-void afkZzzTick(lv_timer_t*) {
-  static const char* phases[4] = { "", "z", "z z", "z z z" };
-  afkZzzPhase = (afkZzzPhase + 1) % 4;
-  lv_label_set_text(afkZzz, phases[afkZzzPhase]);
-}
 
 void afkEnter() {
   afkOn = true;
   afkStashMood = g_ui.pet->mood();
   g_ui.pet->setMood(PetMoodId::MOOD_SLEEPY, millis() / 1000.0f);
-
-  afkZzz = uiLabel(lv_layer_top(), &dm_sans_20, UI_COL_TEXT);
-  lv_obj_align(afkZzz, LV_ALIGN_CENTER, 52, -58);   // drifting above the pet
-  afkZzzPhase = 0;
-  afkZzzTimer = lv_timer_create(afkZzzTick, 600, nullptr);
   Serial.println("AFK: pet napping");
 }
 
 void afkExit() {
   afkOn = false;
   g_ui.pet->setMood(afkStashMood, millis() / 1000.0f);
-  if (afkZzzTimer) { lv_timer_delete(afkZzzTimer); afkZzzTimer = nullptr; }
-  if (afkZzz) { lv_obj_delete(afkZzz); afkZzz = nullptr; }
   Serial.println("AFK: awake");
 }
 
@@ -300,9 +283,7 @@ void ui::setEpoch(uint32_t epoch) {
 }
 
 void ui::setSolUsd(float rate) {
-  g_ui.solUsd = rate;
-  if (rate <= 0.0f && g_ui.amountInSol) g_ui.amountInSol = false;
-  if (g_ui.ready) uiScreenDcaHeaderChanged();   // SOL equivalent + labels
+  g_ui.solUsd = rate;   // new plans are asked for in SOL (screen_create.cpp)
 }
 
 void ui::enqueueToast(const char* text) {
@@ -319,6 +300,12 @@ void ui::enqueueRewardToast(const char* text) {
 
 void ui::petSays(const char* text, bool party) {
   if (g_ui.ready) uiScreenPetSay(text, party);
+}
+
+void ui::petEats(const char* ticker, const char* after) {
+  if (!g_ui.ready) return;
+  if (afkOn) { afkLastActivity = millis(); afkExit(); }
+  uiScreenPetEats(ticker, after);
 }
 
 void ui::celebrateStage(uint8_t subStage) {

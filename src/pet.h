@@ -7,7 +7,10 @@
     same-angle radii lerp from a departure-pose snapshot (engine.ts departFige)
   - face.ts sphere-projected eyes (eyePoses tangent basis), seeded blink
     schedule (createRng 0x5eed), loopNoise liveliness
-  - expressions.ts: 6 moods overriding gaze/split/eyes, blended over 0.45 s
+  - expressions.ts: 18 faces (shape.ts lids, bends and cheeks), one per mood,
+    blended over 0.45 s behind a blink
+  - moments.ts: the performances each mood plays, with their mouths
+  - goofy.ts silly faces, PetMouth.tsx mouths, and eating
   - engine.ts: dated setters, look target (mix/wander, 0.24 s morph),
     glow = body x1.15 @ 22% over navy #0B2858 (PetBody), white eyes
     (PetEyes #f5f5f5)
@@ -70,6 +73,13 @@ enum class PetReaction : uint8_t {
   REACT_DANCE
 };
 
+// Silly faces the pet pulls when you mess with it or feed it (the app's
+// FACES in features/pet/goofy.ts). NONE = its own mood and performances.
+enum class PetFace : uint8_t {
+  NONE = 0, WOW, GIGGLE, WINK, DERP, SHY, SUSPICIOUS, DIZZY, GRUMPY,
+  SQUISHED, HUNGRY, OPEN, CHEW, CHOMP, SAD, COUNT
+};
+
 // Integer views of the *_COUNT sentinels: enum-class values don't convert
 // implicitly, but array sizes and bounds checks need plain numbers.
 constexpr size_t kPetStateCount = static_cast<size_t>(PetState::PET_STATE_COUNT);
@@ -124,6 +134,18 @@ public:
   void setSyncWait(bool on, float nowSec);
   bool syncWaiting() const { return syncWait; }
 
+  // Wears a silly face for a while; the change hides behind a blink.
+  void showFace(PetFace face, float seconds, float nowSec);
+
+  // Eats: looks up, opens wide, chews, then grins. The caller drops the food
+  // into the mouth so that it arrives at EAT_BITE seconds.
+  static constexpr float EAT_BITE = 1.0f;
+  static constexpr float EAT_SECONDS = 3.1f;
+  void eat(float nowSec);
+  bool eating(float nowSec) const { return nowSec - eatAtT >= 0.0f && nowSec - eatAtT < EAT_SECONDS; }
+  // Where the mouth was last drawn, in sprite pixels.
+  void mouthPoint(int& x, int& y) const { x = mouthX; y = mouthY; }
+
   // Scene: the shared pixel sky (sky.h) in one of 6 themes named after the
   // app's backgrounds, plus the animated shadow on the cloud the pet stands
   // on. Default = index 0 (the app default).
@@ -158,7 +180,9 @@ public:
   struct EyePose { float x, y, a, b, c, d, depth; };
 
 private:
-  struct EyeCfg { float w, h, tilt, open; };
+  // bend arches the eye (+ ^, - content), cover lowers the upper lid with a
+  // slant, cheek pushes the lower lid up (app: engine/shape.ts EyeShape).
+  struct EyeCfg { float w, h, tilt, open, bend, cover, slant, cheek; };
 
   struct Pose {
     float radii[NRAD];
@@ -225,6 +249,15 @@ private:
   float     previewAtT = -10.0f;
   PetItem   shownItem() const { return previewOn ? previewItem : curItem; }
 
+  // Silly face and meal (dated); shownFace is what the last frame wore.
+  PetFace   heldFace = PetFace::NONE;
+  float     heldUntil = 0.0f;
+  float     eatAtT = -10.0f;
+  PetFace   shownFace = PetFace::NONE, wornBefore = PetFace::NONE;
+  float     faceAtT = -10.0f;
+  int       mouthX = 80, mouthY = 100;
+  PetFace   faceAt(float nowSec) const;
+
   uint8_t   curTheme = 0;
   int       originX = 0, originY = 0;
 
@@ -264,6 +297,7 @@ private:
                   float rotC, float rotS, float rRotDeg, float rScale,
                   float cx, float cy, Anchor& out) const;
   void  drawItem(const Anchor& an);   // anchored accessory artwork
+  void  drawMouth(uint8_t mouth, const Anchor& face);
   void  drawShirt(float cx, float cy);  // fitted tee from the body contour
   void  drawBurst(float nowSec, float cx, float cy);
   void  drawHearts(float nowSec, float cx, float cy);

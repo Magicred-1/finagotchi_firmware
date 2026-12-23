@@ -16,7 +16,7 @@ namespace {
 
 enum Row : uint8_t {
   ROW_FEED, ROW_PLAY, ROW_NEARBY, ROW_PORTFOLIO, ROW_WALLET, ROW_CLOTHES,
-  ROW_MOOD, ROW_SOUND, ROW_UNITS, ROW_WIFI, ROW_UPDATE, ROW_LOCK, ROW_COUNT,
+  ROW_MOOD, ROW_SOUND, ROW_WIFI, ROW_UPDATE, ROW_LOCK, ROW_COUNT,
 };
 
 struct RowDef {
@@ -29,12 +29,11 @@ const RowDef ROWS[ROW_COUNT] = {
   { "Feed",       &icon_feed,    "A treat for your pet",  "feed" },
   { "Play",       &icon_play,    "Games with your pet",   "open" },
   { "Nearby",     &icon_nearby,  "Wave at other pets",    "open" },
-  { "Portfolio",  &icon_coins,   "Plans and next buys",   "open" },
+  { "Meal plans", &icon_coins,   "Auto-invest on repeat", "open" },
   { "Wallet",     &icon_wallet,  "Your address as a QR",  "open" },
   { "Clothes",    &icon_clothes, "Try on an outfit",      "open" },
   { "Mood",       &icon_mood,    "How it looks at you",   "open" },
   { "Sound",      &icon_sound,   "Beeps and buzzes",      "switch" },
-  { "Units",      &icon_units,   "Amounts in USD or SOL", "switch" },
   { "Wi-Fi",      &icon_wifi,    "Pair with the app",     "open" },
   { "Update",     &icon_update,  "Look for new firmware", "check" },
   { "Code lock",  &icon_lock,    "Keep plans private",    "open" },
@@ -73,7 +72,6 @@ const char* infoText(uint8_t i) {
   switch (i) {
     case ROW_CLOTHES: return accessoryName;
     case ROW_MOOD:    return moodName;
-    case ROW_UNITS:   return g_ui.amountInSol ? "SOL" : "USD";
     case ROW_WIFI:    return wifiName;
     case ROW_UPDATE:  return FW_VERSION;
     case ROW_LOCK:    return lockName;
@@ -177,15 +175,6 @@ void activate(uint8_t idx, float nowSec) {
     case ROW_PLAY:      uiScreenGamesShow(); break;
     case ROW_NEARBY:    uiScreenNearbyShow(); break;
     case ROW_PORTFOLIO: uiScreenDcaShow(); break;
-    case ROW_UNITS:
-      if (g_ui.solUsd > 0.0f) {
-        uiScreenDcaToggleAmountUnit();
-        infoFill();
-        uiNudge(rowInfo[idx], g_ui.amountInSol ? -4 : 4);
-      } else {
-        ui::enqueueToast("No SOL price yet");
-      }
-      break;
     case ROW_CLOTHES:   uiScreenStyleShow(StylePicker::Clothes); break;
     case ROW_MOOD:      uiScreenStyleShow(StylePicker::Mood); break;
     case ROW_WIFI:
@@ -211,7 +200,7 @@ void buildMenuScreen() {
   uiScene(menuScr, sky::Scene::LIST);
 
   lv_obj_t* title = uiLabel(menuScr, &dm_sans_16, UI_COL_TEXT);
-  lv_label_set_text(title, "Apps");
+  lv_label_set_text(title, "Menu");
   lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 11);
   about = uiLabelBox(menuScr, &dm_sans_12, UI_COL_MUTED, 150);
   lv_obj_align(about, LV_ALIGN_TOP_MID, 0, 32);

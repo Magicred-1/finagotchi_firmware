@@ -38,7 +38,6 @@ struct UiState {
 
   uint32_t epoch = 0;          // wall clock; 0 = never synced
   float    solUsd = 0.0f;      // SOL/USD; <= 0 = unknown
-  bool     amountInSol = false; // menu "Units" row toggles USD/SOL
   char     wallet[45] = "";     // owner's Solana address; "" = not linked
   bool     muted = false;       // buzzer + motor off (menu "Sound")
 };
@@ -47,7 +46,7 @@ extern UiState g_ui;
 // ui_util.cpp — formatting helpers ported from the old pet.cpp chrome.
 void uiFmtVal(uint32_t v, char* buf, size_t n);
 void uiFmtCountdown(uint32_t nextBuyEpoch, uint32_t nowEpoch, char* buf, size_t n);
-void uiFmtAmount(const DcaPlan& p, char* buf, size_t n);   // honors amountInSol
+void uiFmtAmount(const DcaPlan& p, char* buf, size_t n);   // dollars
 void uiFmtUsd(double usd, char* buf, size_t n);            // "$1,234.56" / "$12.3k"
 void uiFmtQty(double q, char* buf, size_t n);             // "0.0045" / "12.5" / "12.3k"
 const char* uiStageName(uint8_t subStage);
@@ -84,7 +83,9 @@ void uiScreenPetSetConnected(bool connected);
 void uiScreenPetSetBattery(int pct);     // <0 hides (USB power)
 void uiScreenPetSetWifiOnline(bool online);  // Wi-Fi glyph, top-right
 void uiScreenPetToast(const char* text, bool reward); // toasts ride lv_layer_top()
-void uiScreenPetSay(const char* text, bool party);  // bottom line, ~2 s
+void uiScreenPetSay(const char* text, bool party);  // speech bubble, ~2 s
+void uiScreenPetEats(const char* ticker, const char* after);
+const char* uiScreenPetName();           // the app's pet name, or "Finagotchi"
 void uiScreenPetPlansChanged();          // next-buy chip refresh
 void uiScreenPetTick();                  // 1 s countdown refresh
 
@@ -97,11 +98,9 @@ void uiScreenDcaListFreed();             // screen object deleted (auto_del)
 void uiScreenDcaShow();                  // BTN2 short on the pet screen
 void uiScreenPetShow();                  // escape: back to the pet screen
 void uiScreenDcaPlansChanged();
-void uiScreenDcaHeaderChanged();         // totals: prices / SOL rate moved
 void uiScreenDcaTick();                  // 1 s countdown refresh
 bool uiScreenDcaDetailOpen();
 void uiScreenDcaCloseDetail();
-void uiScreenDcaToggleAmountUnit();
 bool uiScreenDcaFocusAdvance();          // false: no more cards -> next screen
 bool uiScreenDcaFocusPrev();             // crown CCW; false: first card -> back out
 void uiScreenDcaTogglePause();           // detail confirm: pause/resume

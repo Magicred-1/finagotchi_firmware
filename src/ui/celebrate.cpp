@@ -182,7 +182,9 @@ void uiCelebrateShow(Celebration kind, uint32_t value) {
 
   char big[24], small[24];
   if (kind == Celebration::Stage) {
-    line(&dm_sans_14, UI_COL_PRIMARY, 19, "Level up");
+    char grew[40];
+    snprintf(grew, sizeof(grew), "%.20s grew up", uiScreenPetName());
+    line(&dm_sans_14, UI_COL_PRIMARY, 19, grew);
     line(&dm_sans_20, UI_COL_TEXT, 37, uiStageName(static_cast<uint8_t>(value)));
     snprintf(small, sizeof(small), "Stage %u of 12", static_cast<unsigned>(value));
     line(&dm_sans_16, UI_COL_INK, 188, small);

@@ -7,13 +7,15 @@
   - streak / points / happiness on the cloud floor; new points count up and
     a "+n" floats off them
   - under them one line that takes turns: next buys, how to open the menu and
-    how to pet it; a poked pet answers there
+    how to pet it
+  - a poked pet answers in a speech bubble, and a meal drops into its mouth
   - toasts on lv_layer_top, so they show over every screen
 
-  Nothing covers the pet: all text stays above it or on the floor below.
+  At rest nothing covers the pet: text stays above it or on the floor below.
 */
 
 #include "ui_internal.h"
+#include "../feedback.h"
 
 namespace {
 
@@ -33,12 +35,19 @@ lv_obj_t* petScr;
 lv_obj_t* nameLabel;
 lv_obj_t* wifiLabel;
 lv_obj_t* battLabel;
+bool battKnown = false;     // a board without a gauge never shows one
 lv_obj_t* statLabel[3];      // streak, points, happiness
 lv_obj_t* heartIcon;
 lv_obj_t* line;
 lv_timer_t* lineTimer;
-lv_timer_t* sayTimer;   // running while the pet's own words hold the line
+lv_timer_t* sayTimer;   // running while the speech bubble is up
+lv_obj_t* bubble;
+lv_obj_t* bubbleText;
+lv_obj_t* bubbleTail[2];
 lv_obj_t* toast;
+lv_obj_t* food;
+lv_timer_t* mealTimer;       // running until the pet has swallowed
+char mealWords[24] = "";     // toasted after the meal
 
 int8_t  lineSlot = LINE_HINT;        // plan shown in the bottom line
 uint8_t petSubStage = 1;
@@ -70,7 +79,6 @@ void lineText(const char* text) {
 }
 
 void lineFill() {
-  if (sayTimer) return;
   if (waiting) {
     lineStyle(false);
     lineText("Open the app to pair");
@@ -100,7 +108,6 @@ void lineFill() {
 
 // The enabled plans, then the two hints, then around again.
 void lineRotate(lv_timer_t*) {
-  if (sayTimer) return;
   int8_t before = lineSlot;
   if (lineSlot == LINE_HINT) {
     lineSlot = LINE_POKE;
@@ -113,10 +120,79 @@ void lineRotate(lv_timer_t*) {
   if (lineSlot != before && !waiting) uiPopIn(line, 6);
 }
 
+// --- speech bubble -----------------------------------------------------------------
+
+constexpr int32_t BUBBLE_TEXT_W = 148;
+constexpr int32_t BUBBLE_BOTTOM = 66;    // just over the pet's head
+
+// A wide bubble reaches the shoulders, so Wi-Fi and battery step aside for it.
+void shouldersShow(bool show) {
+  lv_obj_set_hidden(wifiLabel, !show);
+  lv_obj_set_hidden(battLabel, !show || !battKnown);
+}
+
+void bubbleHide() {
+  shouldersShow(true);
+  lv_obj_set_hidden(bubble, true);
+  lv_obj_set_hidden(bubbleTail[0], true);
+  lv_obj_set_hidden(bubbleTail[1], true);
+  if (!toast) lv_obj_set_hidden(nameLabel, false);
+}
+
 void sayDone(lv_timer_t*) {
   sayTimer = nullptr;   // one-shot: LVGL deletes it after this call
-  lineFill();
-  lv_timer_reset(lineTimer);
+  bubbleHide();
+}
+
+// Square steps make the tail: it matches the pixel clouds and needs no layer.
+void bubbleBuild() {
+  bubble = uiBox(petScr, 80, 26);
+  lv_obj_set_style_bg_opa(bubble, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(bubble, 13, 0);
+  bubbleText = uiLabel(bubble, &dm_sans_14, UI_COL_INK);
+  lv_obj_set_style_text_align(bubbleText, LV_TEXT_ALIGN_CENTER, 0);
+  for (uint8_t i = 0; i < 2; i++) {
+    bubbleTail[i] = uiBox(petScr, i ? 4 : 10, 3);
+    lv_obj_set_style_bg_opa(bubbleTail[i], LV_OPA_COVER, 0);
+    lv_obj_set_pos(bubbleTail[i], 120 - (i ? 2 : 5), BUBBLE_BOTTOM + i * 3);
+  }
+  bubbleHide();
+}
+
+// --- meals -------------------------------------------------------------------------
+
+void foodMove(void* o, int32_t v) { lv_obj_set_y(static_cast<lv_obj_t*>(o), v); }
+
+void foodGone() {
+  if (!food) return;
+  lv_anim_delete(food, foodMove);
+  lv_obj_delete(food);
+  food = nullptr;
+}
+
+// Steps through a meal: it's in at the bite, a crunch, then the news.
+uint8_t mealBeat = 0;
+void mealStep(lv_timer_t* t) {
+  switch (mealBeat++) {
+    case 0:   // FinagotchiPet::EAT_BITE
+      foodGone();
+      feedback::purr();
+      lv_timer_set_period(t, 600);
+      break;
+    case 1:
+      feedback::click();
+      lv_timer_set_period(t, 800);
+      break;
+    default:  // done chewing: the last run, LVGL deletes the timer
+      mealTimer = nullptr;
+      g_ui.pet->poke(2, millis() / 1000.0f);   // hearts
+      if (mealWords[0]) {
+        uiScreenPetToast(mealWords, true);
+        g_ui.pet->sparkleBurst(millis() / 1000.0f);
+      } else {
+        uiScreenPetSay("Yum!", false);
+      }
+  }
 }
 
 // --- toasts ------------------------------------------------------------------------
@@ -127,7 +203,7 @@ void toastDone(lv_anim_t* a) {
   lv_obj_t* t = static_cast<lv_obj_t*>(a->var);
   if (t == toast) {
     toast = nullptr;
-    lv_obj_set_hidden(nameLabel, false);
+    if (lv_obj_is_hidden(bubble)) lv_obj_set_hidden(nameLabel, false);
   }
   lv_obj_delete_async(t);
 }
@@ -223,6 +299,7 @@ lv_obj_t* uiScreenPetCreate() {
   lv_obj_set_style_pad_ver(line, 1, 0);
   lv_obj_align(line, LV_ALIGN_TOP_MID, 0, 205);
 
+  bubbleBuild();
   nameFill();
   lineFill();
   lineTimer = lv_timer_create(lineRotate, 4000, nullptr);
@@ -288,7 +365,8 @@ void uiScreenPetSetWifiOnline(bool online) {
 }
 
 void uiScreenPetSetBattery(int pct) {
-  lv_obj_set_hidden(battLabel, pct < 0);
+  battKnown = pct >= 0;
+  lv_obj_set_hidden(battLabel, !battKnown || !lv_obj_is_hidden(bubble));
   if (pct < 0) return;
   pct = pct > 100 ? 100 : pct;
   const char* sym = pct > 75 ? LV_SYMBOL_BATTERY_FULL :
@@ -353,15 +431,72 @@ void uiScreenPetSay(const char* text, bool party) {
   sayTimer = lv_timer_create(sayDone, 2200, nullptr);
   lv_timer_set_repeat_count(sayTimer, 1);
 
-  char msg[24];
-  strlcpy(msg, text, sizeof(msg));
-  if (msg[0] >= 'a' && msg[0] <= 'z') msg[0] -= 'a' - 'A';
-  lv_obj_set_style_bg_color(line, party ? UI_COL_REWARD : UI_COL_PRIMARY, 0);
-  lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
-  lv_obj_set_style_text_color(line, party ? UI_COL_ON_REWARD : UI_COL_ON_PRIMARY, 0);
-  lv_label_set_text(line, msg);
-  uiPopIn(line, 10);
+  lv_point_t size;
+  lv_text_get_size(&size, text, &dm_sans_14, 0, 0, BUBBLE_TEXT_W, LV_TEXT_FLAG_NONE);
+  lv_obj_set_width(bubbleText, size.x + 2);
+  lv_label_set_text(bubbleText, text);
+  lv_obj_set_size(bubble, size.x + 22, size.y + 8);
+  lv_obj_set_pos(bubble, 120 - (size.x + 22) / 2, BUBBLE_BOTTOM - size.y - 8);
+  lv_obj_center(bubbleText);
+
+  const lv_color_t bg = party ? UI_COL_REWARD : UI_COL_CLOUD;
+  lv_obj_set_style_bg_color(bubble, bg, 0);
+  lv_obj_set_style_text_color(bubbleText, party ? UI_COL_ON_REWARD : UI_COL_INK, 0);
+  lv_obj_set_hidden(nameLabel, true);
+  shouldersShow(false);
+  lv_obj_set_hidden(bubble, false);
+  for (lv_obj_t* tail : bubbleTail) {
+    lv_obj_set_style_bg_color(tail, bg, 0);
+    lv_obj_set_hidden(tail, false);
+  }
+  uiPopIn(bubble, 8);
 }
+
+void uiScreenPetEats(const char* ticker, const char* after) {
+  const float now = millis() / 1000.0f;
+  // A buy that lands while something else is up: just the news. (A snack is
+  // fed from the menu, which comes back to the pet right after.)
+  if (after && lv_screen_active() != petScr) {
+    uiScreenPetToast(after, true);
+    g_ui.pet->sparkleBurst(now);
+    return;
+  }
+  if (mealTimer) {
+    if (after) uiScreenPetToast(after, true);
+    return;
+  }
+  strlcpy(mealWords, after ? after : "", sizeof(mealWords));
+  if (sayTimer) { lv_timer_delete(sayTimer); sayTimer = nullptr; bubbleHide(); }
+  g_ui.pet->eat(now);
+
+  const lv_image_dsc_t* logo = ticker ? uiTokenLogoDsc(ticker) : nullptr;
+  const int32_t half = logo ? UI_TOKEN_LOGO / 2 : 12;
+  foodGone();
+  food = lv_image_create(petScr);
+  lv_image_set_src(food, logo ? logo : &icon_feed);
+  if (logo) lv_obj_set_style_radius(food, half, 0);
+  // Falls to the mouth, which opens to meet it: each stage has it elsewhere.
+  int mx, my;
+  g_ui.pet->mouthPoint(mx, my);
+  lv_obj_set_pos(food, UI_PET_X + mx - half, -2 * half);
+  lv_anim_t fall;
+  lv_anim_init(&fall);
+  lv_anim_set_var(&fall, food);
+  lv_anim_set_values(&fall, -2 * half, UI_PET_Y + my - half);
+  lv_anim_set_duration(&fall, 650);
+  lv_anim_set_delay(&fall, 300);
+  lv_anim_set_early_apply(&fall, false);
+  lv_anim_set_path_cb(&fall, lv_anim_path_ease_in);
+  lv_anim_set_exec_cb(&fall, foodMove);
+  lv_anim_start(&fall);
+
+  mealBeat = 0;
+  mealTimer = lv_timer_create(mealStep,
+                              static_cast<uint32_t>(FinagotchiPet::EAT_BITE * 1000), nullptr);
+  lv_timer_set_repeat_count(mealTimer, 3);
+}
+
+const char* uiScreenPetName() { return appPetName; }
 
 void uiScreenPetPlansChanged() {
   if (lineSlot >= g_ui.planCount) lineSlot = LINE_HINT;

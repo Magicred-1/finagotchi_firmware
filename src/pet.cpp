@@ -216,8 +216,40 @@ int capsulePoints(float w, float h, float* xs, float* ys, int maxN) {
   return n;
 }
 
+// shape.ts eyePoints: a capsule with an upper lid, a cheek and a bend. Top
+// edge left to right, then the bottom edge back.
+constexpr int EYE_STEPS = 16;
+constexpr int EYE_POINTS = 2 * (EYE_STEPS + 1);
+int eyePoints(float w, float h, float bend, float cover, float slant, float cheek,
+              float* xs, float* ys) {
+  float hw = fmaxf(w, 0.01f) * 0.5f, hh = fmaxf(h, 0.01f) * 0.5f;
+  float r = fminf(hw, hh);
+  float thin = fminf(hh * 2.0f, hw * 0.16f);   // a closed lid still leaves a line
+  for (int i = 0; i <= EYE_STEPS; i++) {
+    float x = hw * sinf((static_cast<float>(i) / EYE_STEPS - 0.5f) * static_cast<float>(PI));
+    float u = x / hw;
+    float cap = fmaxf(0.0f, fabsf(x) - (hw - r));
+    float half = hh - r + sqrtf(fmaxf(0.0f, r * r - cap * cap));
+    float t = -half, b = half;
+    if (cheek > 0.0f) b = fminf(b, hh - cheek * hh * 2.0f * (1.0f - 0.6f * u * u));
+    if (cover > 0.0f) t = fmaxf(t, -hh + cover * hh * 2.0f + slant * x);
+    if (t > b - thin) {
+      float mid = fmaxf(-half, fminf(half, (t + b) * 0.5f));
+      float room = fminf(thin * 0.5f, half);
+      t = mid - room;
+      b = mid + room;
+    }
+    float lift = -bend * w * 0.42f * (0.5f - u * u);
+    xs[i] = x;
+    ys[i] = t + lift;
+    xs[EYE_POINTS - 1 - i] = x;
+    ys[EYE_POINTS - 1 - i] = b + lift;
+  }
+  return EYE_POINTS;
+}
+
 // ---------------------------------------------------------------------------
-// engine.ts STATE_DEFS + expressions.ts EXPRESSIONS
+// engine.ts STATE_DEFS + expressions.ts LIBRARY
 // ---------------------------------------------------------------------------
 
 struct EyeDef { float w, h, tilt, open; };
@@ -252,32 +284,63 @@ const StageDef DEFS[kPetStateCount] = {
     0x63, 0x66, 0xF1, true,  0x81, 0x8C, 0xF8 },
 };
 
-// expressions.ts EXPRESSIONS — absolute gaze/split/eye overrides.
-// pair() mirrors tilt: eyes[0].tilt = +tilt, eyes[1].tilt = -tilt.
-// calm uses face.ts defaults: REST_GAZE (0,-12,0), EYE_SPLIT 19, EYE_W/H .2/.28.
-struct ExprDef {
-  float gazeYaw, gazePitch, gazeRoll;
-  float split;
-  EyeDef eyes[2];
+// expressions.ts LIBRARY: absolute gaze/split/eyes per face. The set and most
+// of its proportions come from Bloub (github.com/jeremy-prt/bloub, MIT, (c)
+// 2026 Jeremy Perret), with eye sizes halved for our ~0.5 body radius. Keep in
+// step with the app.
+struct Shape { float w, h, tilt, bend, cover, slant, cheek; };
+struct ExprDef { float gazeYaw, gazePitch, gazeRoll, split; Shape eyes[2]; };
+
+enum : int8_t {
+  EX_NEUTRAL, EX_ATTENTIVE, EX_SURPRISED, EX_EXCITED, EX_HAPPY, EX_LAUGHING,
+  EX_PROUD, EX_WINK, EX_CURIOUS, EX_CONFUSED, EX_SUSPICIOUS, EX_BORED, EX_SHY,
+  EX_SCARED, EX_ANGRY, EX_SAD, EX_SLEEPY, EX_ASLEEP, EX_COUNT
 };
 
-const ExprDef EXPR[kMoodCount] = {
-  // Expressions from Bloub (github.com/jeremy-prt/bloub, MIT, (c) 2026 Jeremy
-  // Perret), the same two-pills-on-a-sphere model. Eye sizes are halved: Bloub
-  // measures them against a body of radius 1, ours is about 0.5. Mirrors
-  // expressions.ts in the app; keep the two in step.
-  /* calm    neutre    */ { 28.49f,  28.62f, -13.0f, 15.46f,
-                  {{ 0.093f, 0.206f,   0.0f, 1.0f  }, { 0.093f, 0.206f,   0.0f, 1.0f  }} },
-  /* happy   heureux   */ {  5.0f,    9.0f,   0.0f, 17.0f,
-                  {{ 0.135f, 0.085f,  14.0f, 1.0f  }, { 0.135f, 0.085f, -14.0f, 1.0f  }} },
-  /* excited excite    */ {  6.0f,  -14.0f,   0.0f, 19.5f,
-                  {{ 0.2f,   0.28f,  -10.0f, 1.0f  }, { 0.2f,   0.28f,   10.0f, 1.0f  }} },
-  /* waiting curieux   */ { 16.0f,   -9.0f, -15.0f, 16.5f,
-                  {{ 0.12f,  0.23f,   -8.0f, 1.0f  }, { 0.1f,   0.19f,   -8.0f, 1.0f  }} },
-  /* sleepy  somnolent */ {  6.0f,   -9.0f,  -3.0f, 16.0f,
-                  {{ 0.1f,   0.21f,    0.0f, 0.42f }, { 0.1f,   0.21f,    0.0f, 0.42f }} },
-  /* sad     triste    */ {  3.0f,  -13.0f,   0.0f, 16.0f,
-                  {{ 0.11f,  0.2f,   -28.0f, 1.0f  }, { 0.11f,  0.2f,    28.0f, 1.0f  }} },
+const ExprDef EXPR[EX_COUNT] = {
+  /* neutral    */ { 18, 19, -10, 15.46f, {{0.093f, 0.206f, 0}, {0.093f, 0.206f, 0}} },
+  /* attentive  */ {  4,  5,  -4, 16.0f,  {{0.115f, 0.235f, 0}, {0.115f, 0.235f, 0}} },
+  /* surprised  */ {  3, -3,   0, 19.0f,  {{0.215f, 0.235f, 0}, {0.215f, 0.235f, 0}} },
+  /* excited    */ {  6, -14,  0, 19.5f,  {{0.2f, 0.28f, -10}, {0.2f, 0.28f, 10}} },
+  /* happy      */ {  5,  9,   0, 17.5f,  {{0.15f, 0.21f, 4, 0, 0, 0, 0.46f}, {0.15f, 0.21f, -4, 0, 0, 0, 0.46f}} },
+  /* laughing   */ {  4, 12,   0, 18.0f,  {{0.17f, 0.05f, 6, 1}, {0.17f, 0.05f, -6, 1}} },
+  /* proud      */ {  5, 19,   0, 17.0f,  {{0.16f, 0.055f, 0, 0.7f}, {0.16f, 0.055f, 0, 0.7f}} },
+  /* wink       */ { -5,  5,   7, 16.5f,  {{0.118f, 0.232f, 0}, {0.2f, 0.048f, 0, 0.75f}} },
+  /* curious    */ { 16, -9, -15, 16.5f,  {{0.135f, 0.25f, -8}, {0.095f, 0.17f, -8}} },
+  /* confused   */ { -14, 3,   8, 16.5f,  {{0.11f, 0.23f, -18}, {0.15f, 0.12f, 14, 0, 0.3f}} },
+  /* suspicious */ { 10,  4,  -4, 17.0f,  {{0.15f, 0.15f, 0, 0, 0.46f, 0.16f}, {0.15f, 0.13f, 0, 0, 0.55f, 0, 0.16f}} },
+  /* bored      */ { -20, 2,   0, 17.0f,  {{0.16f, 0.16f, 0, 0, 0.52f}, {0.16f, 0.16f, 0, 0, 0.52f}} },
+  /* shy        */ { -19, -14, -7, 13.5f, {{0.078f, 0.125f, 0}, {0.078f, 0.125f, 0}} },
+  /* scared     */ {  2, -16,  0, 20.5f,  {{0.14f, 0.27f, 0}, {0.14f, 0.27f, 0}} },
+  /* angry      */ {  3,  4,   0, 16.5f,  {{0.17f, 0.18f, 0, 0, 0.42f, 0.62f}, {0.17f, 0.18f, 0, 0, 0.42f, -0.62f}} },
+  /* sad        */ {  3, -13,  0, 16.5f,  {{0.14f, 0.215f, -14, 0, 0.24f, -0.38f}, {0.14f, 0.215f, 14, 0, 0.24f, 0.38f}} },
+  /* sleepy     */ {  6, -9,  -3, 16.0f,  {{0.105f, 0.23f, 0, 0, 0.62f, -0.18f}, {0.105f, 0.23f, 0, 0, 0.62f, 0.18f}} },
+  /* asleep     */ {  6, -9,  -3, 17.0f,  {{0.15f, 0.04f, 0, -0.85f}, {0.15f, 0.04f, 0, -0.85f}} },
+};
+
+// The face each mood rests on, in PetMoodId order.
+const int8_t MOOD_FACE[kMoodCount] = { EX_NEUTRAL, EX_HAPPY, EX_EXCITED, EX_CURIOUS, EX_ASLEEP, EX_SAD };
+
+enum : uint8_t { MOUTH_NONE, MOUTH_O, MOUTH_GRIN, MOUTH_TONGUE, MOUTH_WAVY, MOUTH_OPEN, MOUTH_CHEW };
+
+// goofy.ts FACES: eyes (the gaze stays the mood's) plus a mouth, in PetFace order.
+struct SillyFace { Shape eyes[2]; uint8_t mouth; };
+const SillyFace SILLY[static_cast<size_t>(PetFace::COUNT)] = {
+  /* none       */ { {{0, 0, 0}, {0, 0, 0}}, MOUTH_NONE },
+  /* wow        */ { {{0.215f, 0.235f, 0}, {0.215f, 0.235f, 0}}, MOUTH_O },
+  /* giggle     */ { {{0.17f, 0.05f, 6, 1}, {0.17f, 0.05f, -6, 1}}, MOUTH_GRIN },
+  /* wink       */ { {{0.118f, 0.232f, 0}, {0.2f, 0.048f, 0, 0.75f}}, MOUTH_TONGUE },
+  /* derp       */ { {{0.085f, 0.085f, 0}, {0.2f, 0.22f, 0}}, MOUTH_TONGUE },
+  /* shy        */ { {{0.078f, 0.125f, 0}, {0.078f, 0.125f, 0}}, MOUTH_NONE },
+  /* suspicious */ { {{0.15f, 0.15f, 0, 0, 0.46f, 0.16f}, {0.15f, 0.13f, 0, 0, 0.55f, 0, 0.16f}}, MOUTH_NONE },
+  /* dizzy      */ { {{0.19f, 0.05f, 45}, {0.09f, 0.09f, 0}}, MOUTH_WAVY },
+  /* grumpy     */ { {{0.17f, 0.18f, 0, 0, 0.42f, 0.62f}, {0.17f, 0.18f, 0, 0, 0.42f, -0.62f}}, MOUTH_WAVY },
+  /* squished   */ { {{0.17f, 0.05f, -14}, {0.17f, 0.05f, 14}}, MOUTH_O },
+  /* hungry     */ { {{0.15f, 0.2f, 0}, {0.15f, 0.2f, 0}}, MOUTH_O },
+  /* open       */ { {{0.18f, 0.25f, 0}, {0.18f, 0.25f, 0}}, MOUTH_OPEN },
+  /* chew       */ { {{0.17f, 0.05f, 6, 1}, {0.17f, 0.05f, -6, 1}}, MOUTH_CHEW },
+  /* chomp      */ { {{0.17f, 0.05f, 6, 1}, {0.17f, 0.05f, -6, 1}}, MOUTH_O },
+  /* sad        */ { {{0.14f, 0.215f, -14, 0, 0.24f, -0.38f}, {0.14f, 0.215f, 14, 0, 0.24f, 0.38f}}, MOUTH_NONE },
 };
 
 // PetCanvas reactions as keyframe tracks {time, scale, rotDeg}.
@@ -312,12 +375,19 @@ struct Life {
   float open[2];
   float eyeScale, hop, sx, sy;
   uint8_t overlay;
+  int8_t act;      // face acted on top of the mood's own, -1 = none
+  uint8_t mouth;   // a mouth opened mid-performance
 };
 
-constexpr Life REST_LIFE = {0, 0, 0, {1, 1}, 1, 0, 1, 1, OV_NONE};
+constexpr Life REST_LIFE = {0, 0, 0, {1, 1}, 1, 0, 1, 1, OV_NONE, -1, MOUTH_NONE};
 
 inline float fracf(float x) { return x - floorf(x); }
 inline float bump(float k) { return (k <= 0.0f || k >= 1.0f) ? 0.0f : sinf(static_cast<float>(PI) * k); }
+inline float smooth(float k) { float x = clampf(k); return x * x * (3.0f - 2.0f * x); }
+// Up over `rise` seconds from `from`, held, back down ending at `to`.
+inline float held(float k, float from, float to, float rise = 0.25f) {
+  return smooth((k - from) / rise) * (1.0f - smooth((k - (to - rise)) / rise));
+}
 
 void lifeHop(Life& l, float k, float height) {
   if (k <= 0.0f || k >= 1.0f) return;
@@ -337,82 +407,232 @@ void lifeHop(Life& l, float k, float height) {
   }
 }
 
-void calmMoment(Life& l, int n, float k) {
-  switch (((n % 4) + 4) % 4) {
-    case 0:   // wink
-      if (k < 1.2f) { float s = bump(k / 1.2f); l.open[1] = 1.0f - s; l.dRoll += 7.0f * s; }
-      break;
-    case 1:   // look around
-      if (k < 2.4f) {
-        float a = k / 2.4f;
-        l.dYaw += -32.0f * sinf(TWO_PI * a) * bump(a);
-        l.dPitch += -6.0f * bump(a);
-      }
-      break;
-    case 2:   // wide eyes
-      if (k < 1.4f) { float s = bump(k / 1.4f); l.eyeScale *= 1.0f + 0.45f * s; l.hop -= 0.03f * s; }
-      break;
-    default:  // a little think
-      if (k < 2.6f) {
-        float s = bump(k / 2.6f);
-        l.dYaw += -20.0f * s;
-        l.dPitch += 16.0f * s;
-        l.overlay = OV_DOTS;
-      }
+constexpr float BEAT_BLINK = 0.08f;   // half a blink, seconds
+
+// Wears `act` from `from` to `to`: both changes happen behind a blink, and the
+// eyes open with a little pop.
+void show(Life& l, float k, float from, float to, int8_t act) {
+  if (k >= from && k < to) l.act = act;
+  const float edges[2] = { from, to };
+  for (float edge : edges) {
+    float d = k - edge;
+    if (fabsf(d) < BEAT_BLINK) {
+      float lid = fabsf(d) / BEAT_BLINK;
+      l.open[0] *= lid;
+      l.open[1] *= lid;
+    } else {
+      l.eyeScale *= 1.0f + 0.12f * bump((d - BEAT_BLINK) / 0.28f);
+    }
   }
 }
+
+void say(Life& l, float k, float from, float to, uint8_t mouth) {
+  if (k >= from && k < to) l.mouth = mouth;
+}
+
+// One short performance each; `k` is seconds since it started.
+enum Beat : uint8_t {
+  B_WINK, B_LOOK, B_DOUBLETAKE, B_SIDEEYE, B_CURIOUS, B_PROUD, B_SIGH, B_THINK,
+  B_LAUGH, B_SHY, B_CONFUSED, B_WIGGLE, B_STARSTRUCK, B_PEEK, B_DREAM,
+  B_STARTLE, B_SNORE, B_HOPEFUL, B_SNIFF, B_SULK
+};
+
+void perform(uint8_t beat, Life& l, float k) {
+  const float pi = static_cast<float>(PI);
+  switch (beat) {
+    case B_WINK:
+      show(l, k, 0.1f, 1.4f, EX_WINK);
+      say(l, k, 0.1f, 1.4f, MOUTH_TONGUE);
+      l.dRoll += 9.0f * held(k, 0, 1.5f);
+      break;
+    case B_LOOK: {
+      float a = k / 2.4f;
+      l.dYaw += -32.0f * sinf(2 * pi * a) * bump(a);
+      l.dPitch += -6.0f * bump(a);
+      break;
+    }
+    case B_DOUBLETAKE: {   // glances away, looks back, only then does it register
+      float away = held(k, 0, 1.35f, 0.3f);
+      l.dYaw += -36.0f * away;
+      l.dPitch += -5.0f * away;
+      show(l, k, 1.55f, 2.7f, EX_SURPRISED);
+      say(l, k, 1.55f, 2.7f, MOUTH_O);
+      lifeHop(l, (k - 1.6f) / 0.5f, 0.08f);
+      break;
+    }
+    case B_SIDEEYE:
+      show(l, k, 0.1f, 2.9f, EX_SUSPICIOUS);
+      l.dYaw += -34.0f * held(k, 0.45f, 1.6f, 0.3f) + 20.0f * held(k, 1.6f, 2.7f, 0.3f);
+      break;
+    case B_CURIOUS: {
+      show(l, k, 0.1f, 2.8f, EX_CURIOUS);
+      float other = held(k, 1.3f, 2.6f, 0.25f);
+      l.dRoll += 30.0f * other;
+      l.dYaw += -28.0f * other;
+      break;
+    }
+    case B_PROUD: {
+      show(l, k, 0.1f, 2.3f, EX_PROUD);
+      say(l, k, 0.1f, 2.3f, MOUTH_GRIN);
+      float puff = held(k, 0.2f, 2.2f, 0.4f);
+      l.sy *= 1.0f + 0.045f * puff;
+      l.sx *= 1.0f + 0.025f * puff;
+      l.hop -= 0.02f * puff;
+      if (k > 0.45f && k < 2.1f) l.overlay = OV_SPARKLES;
+      break;
+    }
+    case B_SIGH: {
+      show(l, k, 0.1f, 2.9f, EX_BORED);
+      float in = bump((k - 0.4f) / 0.9f), out = bump((k - 1.3f) / 1.3f);
+      l.sy *= 1.0f + 0.05f * in - 0.06f * out;
+      l.sx *= 1.0f - 0.03f * in + 0.04f * out;
+      l.dPitch -= 8.0f * out;
+      break;
+    }
+    case B_THINK: {
+      if (k >= 2.6f) break;
+      float s = bump(k / 2.6f);
+      l.dYaw += -20.0f * s;
+      l.dPitch += 16.0f * s;
+      l.overlay = OV_DOTS;
+      break;
+    }
+    case B_LAUGH:
+      show(l, k, 0.1f, 2.0f, EX_LAUGHING);
+      say(l, k, 0.1f, 2.0f, MOUTH_GRIN);
+      if (k > 0.2f && k < 2.0f) {
+        l.hop -= 0.045f * sinf(pi * fracf((k - 0.2f) / 0.3f));
+        l.dRoll += 6.0f * sinf((k - 0.2f) * 2 * pi / 0.6f);
+      }
+      break;
+    case B_SHY: {
+      show(l, k, 0.1f, 2.5f, EX_SHY);
+      l.sy *= 1.0f - 0.04f * held(k, 0.1f, 2.5f, 0.4f);
+      l.sx *= 1.0f - 0.02f * held(k, 0.1f, 2.5f, 0.4f);
+      float up = held(k, 1.3f, 2.0f, 0.2f);   // one quick peek up at you
+      l.dYaw += 20.0f * up;
+      l.dPitch += 12.0f * up;
+      break;
+    }
+    case B_CONFUSED:
+      show(l, k, 0.1f, 2.5f, EX_CONFUSED);
+      say(l, k, 0.1f, 2.5f, MOUTH_WAVY);
+      l.dRoll += 11.0f * sinf(k * 2 * pi / 1.6f) * bump(k / 2.6f);
+      break;
+    case B_WIGGLE: {
+      show(l, k, 0.1f, 1.9f, EX_HAPPY);
+      say(l, k, 0.1f, 1.9f, MOUTH_GRIN);
+      float s = bump(k / 2.0f);
+      l.dRoll += 16.0f * sinf(k * 2 * pi / 0.55f) * s;
+      l.sx *= 1.0f + 0.045f * sinf(k * 2 * pi / 0.275f) * s;
+      break;
+    }
+    case B_STARSTRUCK:
+      show(l, k, 0.1f, 1.8f, EX_SURPRISED);
+      say(l, k, 0.1f, 1.8f, MOUTH_OPEN);
+      lifeHop(l, (k - 0.2f) / 0.6f, 0.12f);
+      break;
+    case B_PEEK:   // opens one eye, checks you're there, goes back under
+      show(l, k, 0.2f, 2.4f, EX_SLEEPY);
+      if (k >= 0.2f && k < 2.4f) l.open[1] *= 0.1f;
+      l.dYaw += -16.0f * held(k, 0.6f, 2.0f, 0.35f);
+      break;
+    case B_DREAM:
+      show(l, k, 0.2f, 2.8f, EX_LAUGHING);
+      say(l, k, 0.2f, 2.8f, MOUTH_GRIN);
+      l.dRoll += 8.0f * held(k, 0.2f, 2.8f, 0.6f);
+      break;
+    case B_STARTLE:
+      show(l, k, 0.1f, 1.5f, EX_SURPRISED);
+      say(l, k, 0.1f, 1.5f, MOUTH_O);
+      lifeHop(l, (k - 0.1f) / 0.5f, 0.1f);
+      l.dYaw += -24.0f * held(k, 0.5f, 0.95f, 0.15f) + 24.0f * held(k, 0.95f, 1.4f, 0.15f);
+      show(l, k, 1.5f, 3.0f, EX_SLEEPY);
+      break;
+    case B_SNORE: {
+      if (k >= 3.2f) break;
+      say(l, fmodf(k, 1.6f), 0.3f, 1.2f, MOUTH_O);
+      float s = bump(fmodf(k, 1.6f) / 1.6f);
+      l.sy *= 1.0f + 0.03f * s;
+      l.sx *= 1.0f + 0.015f * s;
+      break;
+    }
+    case B_HOPEFUL:
+      show(l, k, 0.2f, 1.9f, EX_ATTENTIVE);
+      l.dPitch += 6.0f * held(k, 0.2f, 1.9f) - 9.0f * held(k, 1.9f, 3.1f, 0.35f);
+      break;
+    case B_SNIFF: {
+      float s = bump((k - 0.2f) / 0.9f);
+      l.open[0] *= 1.0f - 0.75f * s;
+      l.open[1] *= 1.0f - 0.75f * s;
+      l.dYaw += 6.0f * sinf(k * 2 * pi / 0.2f) * s;
+      l.hop -= 0.02f * bump(fracf(k / 0.45f)) * s;
+      say(l, k, 0.2f, 1.1f, MOUTH_WAVY);
+      break;
+    }
+    case B_SULK: {
+      float s = held(k, 0.1f, 2.9f, 0.6f);
+      l.dYaw += -26.0f * s;
+      l.dPitch -= 6.0f * s;
+      l.sy *= 1.0f - 0.035f * s;
+      break;
+    }
+  }
+}
+
+// Which beats a mood plays, and how often. An odd number of beats, so taking
+// every other one visits them all.
+struct Repertoire { float every; uint8_t count; uint8_t beats[11]; };
+const Repertoire REPERTOIRE[kMoodCount] = {
+  /* calm    */ { 5.4f, 11, {B_WINK, B_CURIOUS, B_DOUBLETAKE, B_PROUD, B_SIDEEYE, B_SIGH, B_LAUGH, B_LOOK, B_SHY, B_THINK, B_CONFUSED} },
+  /* happy   */ { 4.4f, 7, {B_LAUGH, B_WINK, B_WIGGLE, B_PROUD, B_CURIOUS, B_DOUBLETAKE, B_STARSTRUCK} },
+  /* excited */ { 3.4f, 3, {B_LAUGH, B_STARSTRUCK, B_WIGGLE} },
+  /* waiting */ { 4.6f, 5, {B_LOOK, B_CONFUSED, B_SIDEEYE, B_CURIOUS, B_SIGH} },
+  /* sleepy  */ { 7.5f, 5, {B_SNORE, B_PEEK, B_DREAM, B_STARTLE, B_SNORE} },
+  /* sad     */ { 6.0f, 3, {B_HOPEFUL, B_SNIFF, B_SULK} },
+};
+constexpr float BEAT_SECONDS = 3.2f;
 
 Life lifeAt(PetMoodId mood, float t) {
   Life l = REST_LIFE;
   switch (mood) {
-    case PetMoodId::MOOD_CALM: {
-      int n = static_cast<int>(floorf(t / 9.0f));
-      calmMoment(l, n, t - n * 9.0f - 5.0f);
-      break;
-    }
-    case PetMoodId::MOOD_HAPPY: {
-      int n = static_cast<int>(floorf(t / 3.2f));
-      float k = t - n * 3.2f;
-      if (n % 3 == 2) calmMoment(l, 0, k);
-      else lifeHop(l, k / 0.7f, 0.1f);
-      break;
-    }
     case PetMoodId::MOOD_EXCITED:
       lifeHop(l, fracf(t / 1.4f) * 1.4f / 0.55f, 0.14f);
       l.eyeScale *= 1.0f + 0.06f * sinf(t * TWO_PI / 0.7f);
       l.overlay = OV_SPARKLES;
       break;
-    case PetMoodId::MOOD_WAITING: {
-      l.overlay = OV_DOTS;
-      int n = static_cast<int>(floorf(t / 6.0f));
-      if (n % 2 == 1) calmMoment(l, 1, t - n * 6.0f);
+    case PetMoodId::MOOD_HAPPY:
+      lifeHop(l, fmodf(t, 2.2f) / 0.7f, 0.07f);
       break;
-    }
+    case PetMoodId::MOOD_WAITING:
+      l.overlay = OV_DOTS;
+      break;
     case PetMoodId::MOOD_SLEEPY: {
       float br = sinf(t * TWO_PI / 3.2f);
       l.sy *= 1.0f + 0.035f * br;
       l.sx *= 1.0f - 0.02f * br;
-      l.open[0] = l.open[1] = 0.0f;
-      float k = t - floorf(t / 11.0f) * 11.0f - 7.0f;
-      if (k > 0.0f && k < 1.6f) l.open[0] = 0.45f * bump(k / 1.6f);   // a sleepy peek
       l.overlay = OV_ZZZ;
       break;
     }
-    case PetMoodId::MOOD_SAD: {
+    case PetMoodId::MOOD_SAD:
       l.sy *= 0.97f;
       l.dPitch -= 4.0f;
-      float k = t - floorf(t / 7.0f) * 7.0f - 3.0f;
-      if (k > 0.0f && k < 1.8f) {
-        float s = bump(k / 1.8f);
-        l.sy *= 1.0f - 0.05f * s;
-        l.sx *= 1.0f + 0.03f * s;
-        l.dPitch -= 6.0f * s;
-      }
       l.overlay = OV_TEAR;
       break;
-    }
     default: break;
   }
+
+  size_t m = static_cast<size_t>(mood);
+  const Repertoire& r = REPERTOIRE[m < kMoodCount ? m : 0];
+  int n = static_cast<int>(floorf(t / r.every));
+  float spare = fmaxf(0.0f, r.every - BEAT_SECONDS - 0.5f);
+  float jitter = fracf(sinf(n * 12.9898f) * 43758.5453f);
+  float k = t - n * r.every - (n == 0 ? 0.6f : 0.3f + jitter * spare);
+  if (k >= -BEAT_BLINK && k < BEAT_SECONDS) perform(r.beats[(n * 2) % r.count], l, k);
+  // A mood's own hop can land on top of a performance: never more than a squish.
+  l.sx = clampf(l.sx, 0.91f, 1.09f);
+  l.sy = clampf(l.sy, 0.91f, 1.09f);
+  l.hop = fmaxf(-0.18f, l.hop);
   return l;
 }
 
@@ -429,6 +649,8 @@ Life mixLife(const Life& a, const Life& b, float t) {
   l.sx = lerpf(a.sx, b.sx, t);
   l.sy = lerpf(a.sy, b.sy, t);
   l.overlay = t < 0.5f ? a.overlay : b.overlay;
+  l.act = t < 0.5f ? a.act : b.act;
+  l.mouth = t < 0.5f ? a.mouth : b.mouth;
   return l;
 }
 
@@ -596,6 +818,124 @@ void FinagotchiPet::poke(uint8_t combo, float nowSec) {
   pokeT = nowSec;
 }
 
+void FinagotchiPet::showFace(PetFace face, float seconds, float nowSec) {
+  if (face >= PetFace::COUNT) return;
+  if (activity != AmbientActivity::NONE) activityStop(nowSec);
+  heldFace = face;
+  heldUntil = nowSec + seconds;
+}
+
+void FinagotchiPet::eat(float nowSec) {
+  if (activity != AmbientActivity::NONE) activityStop(nowSec);
+  eatAtT = nowSec;
+  heldUntil = 0.0f;
+}
+
+PetFace FinagotchiPet::faceAt(float nowSec) const {
+  if (eating(nowSec)) {
+    float t = nowSec - eatAtT;
+    if (t < 0.45f) return PetFace::HUNGRY;
+    if (t < EAT_BITE) return PetFace::OPEN;
+    if (t < 2.35f) return static_cast<int>((t - EAT_BITE) / 0.17f) % 2 ? PetFace::CHOMP : PetFace::CHEW;
+    return PetFace::GIGGLE;
+  }
+  return nowSec < heldUntil ? heldFace : PetFace::NONE;
+}
+
+// PetMouth.tsx, in units of R under the eyes (the face anchor), so it turns
+// with the head.
+void FinagotchiPet::drawMouth(uint8_t mouth, const Anchor& an) {
+  if (mouth == MOUTH_NONE) return;
+  const uint16_t navy = spr->color565(0x0B, 0x22, 0x53);
+  const uint16_t tongue = spr->color565(0xFF, 0x7A, 0x8A);
+  constexpr int MAX_PTS = 48;
+  float ux[MAX_PTS], uy[MAX_PTS], xs[MAX_PTS], ys[MAX_PTS];
+  int n = 0;
+  auto add = [&](float x, float y) { if (n < MAX_PTS) { ux[n] = x; uy[n] = y; n++; } };
+  auto quad = [&](float x0, float y0, float cx, float cy, float x1, float y1, int steps) {
+    for (int i = 1; i <= steps; i++) {
+      float t = static_cast<float>(i) / steps, u = 1.0f - t;
+      add(u * u * x0 + 2 * u * t * cx + t * t * x1, u * u * y0 + 2 * u * t * cy + t * t * y1);
+    }
+  };
+  auto ellipse = [&](float cx, float cy, float rx, float ry) {
+    for (int i = 0; i < 24; i++) {
+      float a = i / 24.0f * TWO_PI;
+      add(cx + rx * cosf(a), cy + ry * sinf(a));
+    }
+  };
+  auto fill = [&](uint16_t color) {
+    for (int i = 0; i < n; i++) anchorPoint(an, ux[i], uy[i], xs[i], ys[i]);
+    fillPolyN(xs, ys, n, color);
+    n = 0;
+  };
+  // A round-capped line along the points collected so far.
+  auto stroke = [&](float width, uint16_t color) {
+    for (int i = 0; i < n; i++) anchorPoint(an, ux[i], uy[i], xs[i], ys[i]);
+    float half = width * R * 0.5f;
+    for (int i = 0; i + 1 < n; i++) {
+      float dxs = xs[i + 1] - xs[i], dys = ys[i + 1] - ys[i];
+      float len = hypotf(dxs, dys);
+      if (len < 0.01f) continue;
+      float nx = -dys / len * half, ny = dxs / len * half;
+      float qx[4] = { xs[i] + nx, xs[i + 1] + nx, xs[i + 1] - nx, xs[i] - nx };
+      float qy[4] = { ys[i] + ny, ys[i + 1] + ny, ys[i + 1] - ny, ys[i] - ny };
+      fillPolyN(qx, qy, 4, color);
+    }
+    for (int i = 0; i < n; i++) fillEllipse(xs[i], ys[i], half, half, color);
+    n = 0;
+  };
+
+  switch (mouth) {
+    case MOUTH_O:
+      ellipse(0, 0.23f, 0.07f, 0.07f);
+      fill(navy);
+      break;
+    case MOUTH_GRIN:
+      for (int i = 0; i <= 16; i++) {   // flat top, round bottom
+        float a = i / 16.0f * static_cast<float>(PI);
+        add(0.14f * cosf(a), 0.19f + 0.13f * sinf(a));
+      }
+      fill(navy);
+      add(-0.07f, 0.295f);
+      quad(-0.07f, 0.295f, 0, 0.235f, 0.07f, 0.295f, 8);
+      quad(0.07f, 0.295f, 0, 0.34f, -0.07f, 0.295f, 8);
+      fill(tongue);
+      break;
+    case MOUTH_TONGUE:
+      add(-0.01f, 0.24f);
+      quad(-0.01f, 0.24f, -0.01f, 0.37f, 0.055f, 0.35f, 8);
+      quad(0.055f, 0.35f, 0.115f, 0.33f, 0.09f, 0.22f, 8);
+      fill(tongue);
+      add(-0.12f, 0.21f);
+      quad(-0.12f, 0.21f, 0, 0.31f, 0.12f, 0.21f, 10);
+      stroke(0.035f, navy);
+      break;
+    case MOUTH_WAVY:
+      add(-0.14f, 0.25f);
+      for (int i = 0; i < 4; i++) {
+        float x = -0.14f + 0.07f * i;
+        quad(x, 0.25f, x + 0.035f, i % 2 ? 0.31f : 0.19f, x + 0.07f, 0.25f, 5);
+      }
+      stroke(0.035f, navy);
+      break;
+    case MOUTH_OPEN:
+      ellipse(0, 0.27f, 0.18f, 0.19f);
+      fill(navy);
+      add(-0.11f, 0.39f);
+      quad(-0.11f, 0.39f, 0, 0.28f, 0.11f, 0.39f, 10);
+      quad(0.11f, 0.39f, 0, 0.50f, -0.11f, 0.39f, 10);
+      fill(tongue);
+      break;
+    case MOUTH_CHEW:
+      add(-0.15f, 0.23f);
+      quad(-0.15f, 0.23f, 0, 0.35f, 0.15f, 0.23f, 12);
+      quad(0.15f, 0.23f, 0, 0.27f, -0.15f, 0.23f, 12);
+      fill(navy);
+      break;
+  }
+}
+
 void FinagotchiPet::activityStop(float nowSec) {
   if (activityMoodOwned) {
     activityMoodOwned = false;
@@ -666,7 +1006,7 @@ FinagotchiPet::Pose FinagotchiPet::poseFor(PetState id) const {
   p.gazeYaw = d.gazeYaw; p.gazePitch = d.gazePitch; p.gazeRoll = d.gazeRoll;
   p.split = d.split;
   for (int e = 0; e < 2; e++) {
-    p.eyes[e] = { d.eyes[e].w, d.eyes[e].h, d.eyes[e].tilt, d.eyes[e].open };
+    p.eyes[e] = { d.eyes[e].w, d.eyes[e].h, d.eyes[e].tilt, d.eyes[e].open, 0, 0, 0, 0 };
   }
   p.eyeAlpha = 1.0f;
   p.bodyAlpha = 1.0f;
@@ -700,18 +1040,19 @@ FinagotchiPet::Pose FinagotchiPet::poseAt(float nowSec) const {
   }
 
   // Expression override (engine.ts posed(): expr replaces gaze/split/eyes).
-  const ExprDef& ea = EXPR[static_cast<size_t>(previewOn ? previewFrom : prevMood)];
-  const ExprDef& eb = EXPR[static_cast<size_t>(previewOn ? previewMood : curMood)];
+  const ExprDef& ea = EXPR[MOOD_FACE[static_cast<size_t>(previewOn ? previewFrom : prevMood)]];
+  const ExprDef& eb = EXPR[MOOD_FACE[static_cast<size_t>(previewOn ? previewMood : curMood)]];
   float me = easeOutQuint(clampf((nowSec - (previewOn ? previewAtT : moodAtT)) / 0.45f));
   p.gazeYaw = lerpf(ea.gazeYaw, eb.gazeYaw, me);
   p.gazePitch = lerpf(ea.gazePitch, eb.gazePitch, me);
   p.gazeRoll = lerpf(ea.gazeRoll, eb.gazeRoll, me);
   p.split = lerpf(ea.split, eb.split, me);
   for (int e = 0; e < 2; e++) {
-    p.eyes[e].w = lerpf(ea.eyes[e].w, eb.eyes[e].w, me);
-    p.eyes[e].h = lerpf(ea.eyes[e].h, eb.eyes[e].h, me);
-    p.eyes[e].tilt = lerpf(ea.eyes[e].tilt, eb.eyes[e].tilt, me);
-    p.eyes[e].open = lerpf(ea.eyes[e].open, eb.eyes[e].open, me);
+    const Shape& a = ea.eyes[e];
+    const Shape& b = eb.eyes[e];
+    p.eyes[e] = { lerpf(a.w, b.w, me), lerpf(a.h, b.h, me), lerpf(a.tilt, b.tilt, me), 1.0f,
+                  lerpf(a.bend, b.bend, me), lerpf(a.cover, b.cover, me),
+                  lerpf(a.slant, b.slant, me), lerpf(a.cheek, b.cheek, me) };
   }
   return p;
 }
@@ -757,10 +1098,13 @@ void FinagotchiPet::drawEye(const Pose& p, const EyePose& e, const EyeCfg& cfg,
   float tx = cx + e.x * fit * msx;
   float ty = cy + e.y * fit * msy;
 
-  float lx[20], ly[20];
-  int n = capsulePoints(cfg.w * eyeScale * R * scale, cfg.h * eyeScale * R * scale, lx, ly, 20);
+  float lx[EYE_POINTS], ly[EYE_POINTS];
+  float w = cfg.w * eyeScale * R * scale, h = cfg.h * eyeScale * R * scale;
+  int n = (fabsf(cfg.bend) < 0.01f && cfg.cover < 0.01f && cfg.cheek < 0.01f)
+              ? capsulePoints(w, h, lx, ly, EYE_POINTS)
+              : eyePoints(w, h, cfg.bend, cfg.cover, cfg.slant, cfg.cheek, lx, ly);
 
-  float exs[20], eys[20];
+  float exs[EYE_POINTS], eys[EYE_POINTS];
   for (int i = 0; i < n; i++) {
     float X = ax * lx[i] + cxx * ly[i] + tx;
     float Y = ay * k * lx[i] + cyy * k * ly[i] + ty;
@@ -1341,9 +1685,18 @@ void FinagotchiPet::render(float nowSec) {
   float breath = 1.0f + sinf(nowSec / 3.4f * TWO_PI) * 0.005f;
   float lid = blinkScale(blinkLid(nowSec));   // engine applies blinkScale twice
 
+  // A silly face (poke, meal) takes over from the mood's own performances.
+  const PetFace face = faceAt(nowSec);
+  if (face != shownFace) {
+    wornBefore = shownFace;
+    shownFace = face;
+    // Chewing swaps faces too fast to hide each one behind a blink.
+    if (!(eating(nowSec) && wornBefore != PetFace::NONE)) faceAtT = nowSec;
+  }
+
   // Life moment (moments.ts), blended across a mood change like the faces.
   Life mo = REST_LIFE;
-  if (alive) {
+  if (alive && face == PetFace::NONE) {
     PetMoodId from = previewOn ? previewFrom : prevMood;
     float atT = previewOn ? previewAtT : moodAtT;
     mo = lifeAt(shownMood(), nowSec);
@@ -1351,20 +1704,71 @@ void FinagotchiPet::render(float nowSec) {
     if (mk < 1.0f) mo = mixLife(lifeAt(from, nowSec), mo, easeOutQuint(clampf(mk)));
   }
 
-  // A poke squashes the body, which wobbles back; the eyes close in a smile.
+  // A poke squashes the body, which wobbles back; the eyes close in a smile
+  // unless it is already pulling a face.
   const float poked = nowSec - pokeT;
   if (poked >= 0.0f && poked < 0.7f) {
     const float squash = cosf(poked * 19.0f) * expf(-poked * 6.0f);
     mo.sx *= 1.0f + 0.17f * squash;
     mo.sy *= 1.0f - 0.17f * squash;
-    const float open = lerpf(0.14f, 1.0f, clampf((poked - 0.45f) / 0.25f));
-    mo.open[0] *= open;
-    mo.open[1] *= open;
+    if (face == PetFace::NONE) {
+      const float open = lerpf(0.14f, 1.0f, clampf((poked - 0.45f) / 0.25f));
+      mo.open[0] *= open;
+      mo.open[1] *= open;
+    }
   }
+
+  // What it acts out on its own replaces the mood's face for that moment.
+  uint8_t mouth = lkMix < 0.5f ? mo.mouth : static_cast<uint8_t>(MOUTH_NONE);
+  if (mo.act >= 0 && lkMix < 0.5f) {
+    const ExprDef& act = EXPR[mo.act];
+    pose.gazeYaw = act.gazeYaw;
+    pose.gazePitch = act.gazePitch;
+    pose.gazeRoll = act.gazeRoll;
+    pose.split = act.split;
+    for (int e = 0; e < 2; e++) {
+      const Shape& x = act.eyes[e];
+      pose.eyes[e] = { x.w, x.h, x.tilt, 1.0f, x.bend, x.cover, x.slant, x.cheek };
+    }
+  }
+
+  // Every change of face passes through a blink, then opens with a pop. Until
+  // the lids meet, the old face is still on.
+  float changeLid = 1.0f, pop = 1.0f;
+  const float ages[2] = { nowSec - faceAtT, previewOn ? nowSec - previewAtT : nowSec - moodAtT };
+  for (float age : ages) {
+    if (age < 0.0f || age > 0.55f) continue;
+    if (age < 0.18f) changeLid = fminf(changeLid, fabsf(age / 0.09f - 1.0f));
+    else pop *= 1.0f + 0.14f * sinf(static_cast<float>(PI) * clampf((age - 0.18f) / 0.3f));
+  }
+  const PetFace worn = (nowSec - faceAtT < 0.09f) ? wornBefore : face;
+  if (worn != PetFace::NONE) {
+    const SillyFace& silly = SILLY[static_cast<size_t>(worn)];
+    for (int e = 0; e < 2; e++) {
+      const Shape& x = silly.eyes[e];
+      pose.eyes[e] = { x.w, x.h, x.tilt, 1.0f, x.bend, x.cover, x.slant, x.cheek };
+    }
+    mouth = silly.mouth;
+  }
+  mo.eyeScale *= pop;
 
   float gazeYaw = lerpf(pose.gazeYaw, lkYaw, lkMix) + dYaw + mo.dYaw;
   float gazePitch = lerpf(pose.gazePitch, lkPitch, lkMix) + dPitch + mo.dPitch;
   float gazeRoll = pose.gazeRoll + dRoll + mo.dRoll;
+
+  // A meal: face the food, then bounce with each bite.
+  if (eating(nowSec)) {
+    const float t = nowSec - eatAtT;
+    const float k = clampf(t / 0.25f) * clampf((EAT_SECONDS - t) / 0.4f);
+    gazeYaw = lerpf(gazeYaw, 0.0f, k);
+    gazePitch = lerpf(gazePitch, t < EAT_BITE ? 16.0f : 4.0f, k);
+    gazeRoll = lerpf(gazeRoll, 0.0f, k);
+    if (t >= EAT_BITE && t < 2.35f) {
+      const float bite = fabsf(sinf((t - EAT_BITE) / 0.34f * static_cast<float>(PI)));
+      mo.sx *= 1.0f + 0.05f * bite;
+      mo.sy *= 1.0f - 0.05f * bite;
+    }
+  }
 
   // reaction keyframes (PetCanvas)
   float rScale = 1.0f, rRot = 0.0f;
@@ -1445,9 +1849,23 @@ void FinagotchiPet::render(float nowSec) {
       float tx = cx + ep[i].x * fit * mo.sx, ty = cy + ep[i].y * fit * mo.sy;
       eyeX[i] = cx + (tx - cx) * rotC - (ty - cy) * rotS;
       eyeY[i] = cy + (tx - cx) * rotS + (ty - cy) * rotC;
-      drawEye(pose, ep[i], pose.eyes[i], lid, rotC, rotS, rScale,
+      drawEye(pose, ep[i], pose.eyes[i], fminf(lid, blinkScale(changeLid)), rotC, rotS, rScale,
               cx, cy, bodyColor, mo.sx, mo.sy, mo.eyeScale, mo.open[i]);
     }
+  }
+
+  // The mouth hangs under the eyes, turned and scaled with them.
+  if (eyesOk) {
+    const float tilt = atan2f(eyeY[1] - eyeY[0], eyeX[1] - eyeX[0]);
+    const float sep = hypotf(eyeX[1] - eyeX[0], eyeY[1] - eyeY[0]) * 0.5f;
+    const float fit = clampf(sep / (GLASSES_REST_HALF_SEP * R), 0.7f, 1.2f) * rScale;
+    Anchor an = { fit * cosf(tilt), fit * sinf(tilt), -fit * sinf(tilt), fit * cosf(tilt),
+                  (eyeX[0] + eyeX[1]) * 0.5f, (eyeY[0] + eyeY[1]) * 0.5f };
+    float mx, my;
+    anchorPoint(an, 0.0f, 0.25f, mx, my);
+    mouthX = static_cast<int>(mx);
+    mouthY = static_cast<int>(my);
+    drawMouth(mouth, an);
   }
 
   if (shownItem() != PetItem::ITEM_NONE) {

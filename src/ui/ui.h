@@ -72,9 +72,13 @@ void setEpoch(uint32_t epoch);
 // SOL/USD rate for the amount unit toggle; <= 0 = unknown (USD only).
 void setSolUsd(float rate);
 
-// The pet says something on the bottom line of the home screen for a moment,
-// so it never covers the pet. `party` = the amber version.
+// The pet says something in a speech bubble over its head for a moment.
+// `party` = the amber version.
 void petSays(const char* text, bool party = false);
+// A meal drops into the pet's mouth: the token's coin, or a snack when
+// `ticker` is null. `after` (may be null) is toasted once it has eaten. When
+// the pet isn't on screen, only the toast shows.
+void petEats(const char* ticker, const char* after);
 
 // Gain/status toast ("+n TICKER", "synced", ...), floats up and fades.
 // Reward variant is app amber — the dca:hit "magic moment".

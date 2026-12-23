@@ -43,16 +43,10 @@ void uiFmtQty(double q, char* buf, size_t n) {
   }
 }
 
-// Plan amounts are USDC-denominated (shown as $); the SOL mode divides by
-// the SOL/USD rate and falls back to USD while the rate is unknown.
+// Plan amounts are USDC, shown as dollars. (The field keeps its old name:
+// renaming it would change the stored plan layout.)
 void uiFmtAmount(const DcaPlan& p, char* buf, size_t n) {
-  if (g_ui.amountInSol && g_ui.solUsd > 0.0f) {
-    char q[12];
-    uiFmtQty(static_cast<double>(p.amountSol / g_ui.solUsd), q, sizeof(q));
-    snprintf(buf, n, "%s SOL", q);
-  } else {
-    snprintf(buf, n, "$%.2f", static_cast<double>(p.amountSol));
-  }
+  snprintf(buf, n, "$%.2f", static_cast<double>(p.amountSol));
 }
 
 // USD money text: "$12.3k" for five figures and up, "$123.45" below.
