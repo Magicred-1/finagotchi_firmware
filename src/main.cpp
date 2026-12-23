@@ -2751,19 +2751,19 @@ constexpr uint32_t FRAME_MS  = 33;      // ~30 fps target
 constexpr uint32_t EVOLVE_MS = 8000;    // lifecycle stage duration
 constexpr uint32_t STREAK_CHECK_MS = 60000;  // re-check the day every minute
 
-// AFK nap (ui::afkActive): scene slows to a breathing cadence and the
-// backlight drops — the panel backlight is most of the battery budget.
+// AFK nap (ui::afkActive): scene slows to a breathing cadence. The screen
+// stays at full brightness; a build can dim it with a lower AFK_BL_DUTY.
 constexpr uint32_t AFK_FRAME_MS = 400;
 
 #ifndef AFK_BL_DUTY
-#define AFK_BL_DUTY 28          // ~11% of full brightness (8-bit duty)
+#define AFK_BL_DUTY 255         // no dimming (8-bit duty)
 #endif
 
 uint32_t lastFrame = 0;
 uint32_t lastEvolve = 0;
 uint32_t lastStreakCheck = 0;
 
-// Backlight on a PWM channel so AFK can dim instead of only on/off.
+// Backlight on a PWM channel so it can dim instead of only on/off.
 // Channel 6: the buzzer owns ledc channel 0 (feedback.cpp).
 constexpr uint8_t BL_LEDC_CH = PWM_CH_BACKLIGHT;
 
@@ -2913,7 +2913,7 @@ void setup() {
   tft.init();
 
 #ifdef TFT_BL
-  backlightSet(255);   // full brightness (PWM, so AFK can dim it later)
+  backlightSet(255);   // full brightness (PWM, so it can be capped)
 #endif
 
 #ifndef TFT_ROTATION

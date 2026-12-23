@@ -139,14 +139,14 @@ void setWifiOnline(bool online);
 
 // AFK sleep: after AFK_TIMEOUT_MS (build flag, default 60 s) without local
 // input the pet naps — MOOD_SLEEPY with floating "z z z" over the current
-// screen, backlight dimmed + pet scene slowed by main.cpp. The first input
+// screen, pet scene slowed by main.cpp. The first input
 // after sleep only wakes (afkInput returns true, the action is consumed);
 // toasts also wake so a dca:hit is never missed.
 bool afkActive();
 bool afkInput();   // input.cpp: note activity; true = it consumed a wake
 
-// Display sleep: automatic after SCREEN_SLEEP_TIMEOUT_MS (default 120 s), or
-// immediately on long cancel. Any local input wakes without acting. The
+// Display sleep: on long cancel only. The screen stays on by itself unless
+// SCREEN_SLEEP_TIMEOUT_MS is set above 0. Any local input wakes without acting. The
 // backlight remains powered by VCC on seven-pin GC9A01 modules.
 void screenSleep();
 bool screenSleeping();

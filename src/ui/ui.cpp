@@ -11,7 +11,7 @@
 #define AFK_TIMEOUT_MS 60000   // idle time before the pet naps
 #endif
 #ifndef SCREEN_SLEEP_TIMEOUT_MS
-#define SCREEN_SLEEP_TIMEOUT_MS 120000   // idle time before the display sleeps
+#define SCREEN_SLEEP_TIMEOUT_MS 0   // screen stays on; set ms to auto-sleep it
 #endif
 
 UiState g_ui;
@@ -91,7 +91,7 @@ void secTick(lv_timer_t*) {
 //
 // No screen switch: the current screen stays loaded (lock pad / OTA confirm /
 // menu all survive the nap) — the pet just dozes off (it draws its own Zzz),
-// and main.cpp dims the backlight + slows the scene on ui::afkActive(). The waking input is consumed (see input.cpp) so a sleepy
+// and main.cpp slows the scene on ui::afkActive(). The waking input is consumed (see input.cpp) so a sleepy
 // prod never triggers an action.
 
 uint32_t   afkLastActivity = 0;
@@ -199,12 +199,13 @@ void ui::update() {
     return;
   }
   // Idle -> nap. Never while the pairing passkey panel is up: it must stay
-  // readable for the phone, and the backlight dimming would fight it.
+  // readable for the phone.
   if (!afkOn && millis() - afkLastActivity >= AFK_TIMEOUT_MS &&
       lv_obj_is_hidden(passkeyBox)) {
     afkEnter();
   }
-  if (millis() - afkLastActivity >= SCREEN_SLEEP_TIMEOUT_MS &&
+  if (SCREEN_SLEEP_TIMEOUT_MS > 0 &&
+      millis() - afkLastActivity >= SCREEN_SLEEP_TIMEOUT_MS &&
       lv_obj_is_hidden(passkeyBox)) {
     screenSleep();
     return;
