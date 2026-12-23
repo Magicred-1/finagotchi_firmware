@@ -26,6 +26,7 @@
 */
 
 #include "board.h"
+#include "power.h"
 // mbedTLS 3 (core 3) dropped the *_ret names; they return int in both.
 #if FG_ARDUINO3
 #define FG_SHA256_STARTS mbedtls_sha256_starts
@@ -63,12 +64,6 @@ constexpr uint32_t ERROR_HOLD_MS = 5000;
 // Battery guard (same hardware as main.cpp's gauge: LiPo/2 on GPIO5, ADC1).
 // The PCB has no VBUS sense pin, so "USB connected" can't be detected —
 // the guard is battery-only: no battery present = USB power = OK to flash.
-constexpr uint8_t BATTERY_ADC_PIN = BOARD_BATTERY_ADC;
-constexpr float   BATTERY_DIVIDER = 2.0f;
-constexpr int     BATTERY_FULL_MV = 4200;
-constexpr int     BATTERY_EMPTY_MV = 3000;
-constexpr int     BATTERY_PRESENT_MV = 2500;
-constexpr int     OTA_MIN_BATTERY_PCT = 40;
 
 // --- progress screen (drawn without LVGL, see boot_screen.h) ------------------
 
@@ -143,24 +138,6 @@ void fail(const char* line1, const char* line2, bool retry = false) {
   if (!retry) clearMarker();
   delay(ERROR_HOLD_MS);
   ESP.restart();
-}
-
-// --- battery ------------------------------------------------------------------
-
-// Fresh read (no EMA — OTA mode wants the value now). Returns 100 when no
-// battery is present (divider reads nothing = USB power).
-int batteryPercentNow() {
-  analogReadResolution(12);
-  analogSetPinAttenuation(BATTERY_ADC_PIN, ADC_11db);
-  uint32_t sum = 0;
-  for (int i = 0; i < 8; i++) {
-    sum += analogReadMilliVolts(BATTERY_ADC_PIN);
-    delay(5);
-  }
-  int mv = static_cast<int>(sum / 8 * BATTERY_DIVIDER);
-  if (mv < BATTERY_PRESENT_MV) return 100;
-  int pct = (mv - BATTERY_EMPTY_MV) * 100 / (BATTERY_FULL_MV - BATTERY_EMPTY_MV);
-  return pct < 0 ? 0 : (pct > 100 ? 100 : pct);
 }
 
 // --- Wi-Fi + clock --------------------------------------------------------------
@@ -379,7 +356,7 @@ void ota::run(TFT_eSPI& tft) {
   screenStatic(sub);
   screenProgress(0);
 
-  if (batteryPercentNow() < OTA_MIN_BATTERY_PCT)
+  if (!power::otaAllowed())
     fail("Battery too low", "charge to 40% first");
 
   joinWiFi();

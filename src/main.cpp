@@ -66,6 +66,7 @@
 #include "pet.h"
 #include "feedback.h"
 #include "board.h"
+#include "power.h"
 #include "nearby.h"
 #include "ui/ui.h"
 
@@ -1149,8 +1150,12 @@ void pollSerial() {
       port->println("SER: provisioning...");
     } else if (strcmp(serBuf, "pair") == 0) {
       startPairingWindow();
+    } else if (strcmp(serBuf, "batt") == 0) {
+      power::printStatus();
+    } else if (strncmp(serBuf, "batt cal ", 9) == 0) {
+      power::calibrate(atoi(serBuf + 9));   // meter reading in mV, 0 = reset
     } else if (strcmp(serBuf, "help") == 0) {
-      port->println("SER: wifi:MySSID <enter>, then password; pair");
+      port->println("SER: wifi:MySSID <enter>, then password; pair; batt; batt cal <mV>");
     } else {
       port->printf("SER: unknown command '%s' (try 'help')\n", serBuf);
     }
@@ -1658,62 +1663,6 @@ bool actionCreatePlan(const char* ticker, float amountSol, uint32_t freqSec) {
 }
 
 // ---------------------------------------------------------------------------
-// Battery gauge (LiPo via 1:1 divider on ADC1)
-// ---------------------------------------------------------------------------
-
-// LiPo+ through a 1:1 divider (e.g. 2x 100k) to GPIO5. ADC1, because ADC2 is
-// unusable while Wi-Fi is on. (GPIO4 is taken by the left button.)
-constexpr uint8_t BATTERY_ADC_PIN = BOARD_BATTERY_ADC;
-constexpr float BATTERY_DIVIDER = 2.0f;
-constexpr int BATTERY_FULL_MV = 4200;      // LiPo, rested
-constexpr int BATTERY_EMPTY_MV = 3000;
-constexpr int BATTERY_PRESENT_MV = 2500;   // below this: no battery, USB power
-constexpr uint32_t BATTERY_READ_MS = 5000;
-
-void setupBattery() {
-  analogReadResolution(12);
-  analogSetPinAttenuation(BATTERY_ADC_PIN, ADC_11db);   // full ~3.1 V range
-}
-
-void updateBattery() {
-  static uint32_t lastRead = 0;
-  static float ema = -1.0f;
-  uint32_t nowMs = millis();
-  if (nowMs - lastRead < BATTERY_READ_MS) return;
-  lastRead = nowMs;
-
-  int mv = static_cast<int>(analogReadMilliVolts(BATTERY_ADC_PIN) * BATTERY_DIVIDER);
-  if (mv < BATTERY_PRESENT_MV) {   // divider reads nothing: USB-powered
-    ui::clearBattery();
-    ema = -1.0f;
-    return;
-  }
-
-  // Exponential smoothing — a LiPo under load wobbles tens of mV.
-  ema = ema < 0.0f ? static_cast<float>(mv) : ema * 0.7f + mv * 0.3f;
-  int pct = static_cast<int>((ema - BATTERY_EMPTY_MV) * 100.0f /
-                             (BATTERY_FULL_MV - BATTERY_EMPTY_MV));
-  pct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
-  ui::setBattery(static_cast<uint8_t>(pct));
-}
-
-// Fresh, unsmoothed read for the OTA battery guard (updateBattery's EMA
-// trails by design, and the guard wants the value now). Returns 100 when no
-// battery is present = USB power — the PCB has no VBUS sense pin, so the
-// OTA guard is battery-only.
-int batteryPercentNow() {
-  uint32_t sum = 0;
-  for (int i = 0; i < 8; i++) {
-    sum += analogReadMilliVolts(BATTERY_ADC_PIN);
-    delay(5);
-  }
-  int mv = static_cast<int>(sum / 8 * BATTERY_DIVIDER);
-  if (mv < BATTERY_PRESENT_MV) return 100;
-  int pct = (mv - BATTERY_EMPTY_MV) * 100 / (BATTERY_FULL_MV - BATTERY_EMPTY_MV);
-  return pct < 0 ? 0 : (pct > 100 ? 100 : pct);
-}
-
-// ---------------------------------------------------------------------------
 // Wi-Fi + NTP
 // ---------------------------------------------------------------------------
 
@@ -1819,6 +1768,11 @@ bool wifiJoinAttempted = false;
 
 void wifiRejoinUnlocked() {
   if (kNoRadioDemo || !wifiSsid[0]) return;
+  // Critical cell / brownout safe mode: no association bursts (power.h).
+  if (!power::wifiAllowed()) {
+    Serial.println("WiFi: join skipped, power level does not allow Wi-Fi");
+    return;
+  }
   hookWifiEvents();
   // One scheduler owns retries so the driver and multiple poll tasks cannot
   // start competing association attempts.
@@ -1829,6 +1783,9 @@ void wifiRejoinUnlocked() {
   WiFi.mode(WIFI_STA);
 #if LOW_POWER_RADIO_TEST
   WiFi.setTxPower(WIFI_POWER_MINUS_1dBm);
+#else
+  // Low cell: cap TX so each burst draws less from it (power.h).
+  if (power::level() != power::Level::Normal) WiFi.setTxPower(WIFI_POWER_11dBm);
 #endif
   // Channels 12-13: the ESP32's default regulatory domain only scans 1-11, so
   // a mesh that auto-hops its 2.4 GHz band up there becomes invisible and
@@ -1891,6 +1848,11 @@ bool setupWiFiTime() {
   }
   if (!wifiSsid[0]) {
     Serial.println("WiFi: no credentials, running offline.");
+    wifiBootOffline = true;
+    return false;
+  }
+
+  if (!power::wifiAllowed()) {   // flat cell / safe mode: stay offline
     wifiBootOffline = true;
     return false;
   }
@@ -2642,10 +2604,10 @@ void actionCheckUpdate() {
 // joined Wi-Fi and fetched the manifest. No UI/BLE calls here.
 OtaResult runOtaCheck() {
   // Battery guard: a brownout mid-flash is what the second slot exists for,
-  // but don't invite it. (batteryPercentNow returns 100 on USB power.)
-  int batt = batteryPercentNow();
-  if (batt < OTA_MIN_BATTERY_PCT) {
-    Serial.printf("OTA: refused, battery %d%% (need %d%%)\n", batt, OTA_MIN_BATTERY_PCT);
+  // but don't invite it. (Allowed on external power.)
+  if (!power::otaAllowed()) {
+    Serial.printf("OTA: refused, battery %d%% (need %d%% or a charger)\n",
+                  power::percentNow(), OTA_MIN_BATTERY_PCT);
     return OtaResult::Battery;
   }
   otaCheckingNotify = true;
@@ -2818,8 +2780,82 @@ void backlightSet(uint8_t duty) {
     fgPwmAttach(TFT_BL, BL_LEDC_CH, 5000, 8);
     pwmInit = true;
   }
+  duty = power::capBacklight(duty);   // dimmer on a low cell
   fgPwmWrite(TFT_BL, BL_LEDC_CH, TFT_BACKLIGHT_ON ? duty : 255 - duty);
 #endif
+}
+
+// --- Battery (power.cpp owns the gauge, charge detection and power levels) ----
+
+void updateBatteryUi() {
+  static int lastPct = -2;
+  const int pct = power::percent();
+  if (pct == lastPct) return;
+  lastPct = pct;
+  if (pct < 0) ui::clearBattery();   // no cell: USB power
+  else ui::setBattery(static_cast<uint8_t>(pct));
+}
+
+// Boot on a flat cell: say so on the panel (raw TFT_eSPI, no LVGL yet), then
+// deep sleep. The crown wakes it, and so does a 30 min timer that resumes once
+// a charger has brought the cell back (power::begin decides).
+[[noreturn]] void showFlatBatteryAndSleep(TFT_eSPI& display) {
+  backlightSet(90);
+  display.fillScreen(TFT_BLACK);
+  display.setTextDatum(MC_DATUM);
+  display.setTextColor(TFT_WHITE, TFT_BLACK);
+  display.drawString("Battery empty", 120, 108, 4);
+  display.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  display.drawString("Plug in to charge", 120, 140, 2);
+  delay(3000);
+  backlightSet(0);
+  display.writecommand(0x10);   // GC9A01 SLPIN
+  delay(120);
+  power::sleepUntilCrown(true);
+}
+
+// 0 %: stop cleanly before the 3V3 rail does it for us mid-burst.
+void shutdownFlatBattery() {
+  Serial.println("POWER: cell empty, shutting down");
+  ui::showOverlay("Battery empty\ncharge me", 3000);
+  const uint32_t until = millis() + 2500;
+  while (static_cast<int32_t>(millis() - until) < 0) {
+    ui::pump();
+    delay(10);
+  }
+  feedback::stop();
+  pairingActive = false;
+  if (pServer) pServer->getAdvertising()->stop();
+  if (WiFi.getMode() != WIFI_OFF) WiFi.mode(WIFI_OFF);
+  backlightSet(0);
+  ui::screenSleep();
+  power::sleepUntilCrown(true);
+}
+
+// Power level edges (power.h): shed loads on the way down, restore them on the
+// way up. Wi-Fi rejoins by itself once power::wifiAllowed() is true again.
+void applyPowerLevel() {
+  switch (power::level()) {
+    case power::Level::Normal:
+      if (WiFi.getMode() != WIFI_OFF) WiFi.setTxPower(WIFI_POWER_19_5dBm);
+      break;
+    case power::Level::Low:
+      if (WiFi.getMode() != WIFI_OFF) WiFi.setTxPower(WIFI_POWER_11dBm);
+      ui::enqueueToast("battery low");
+      break;
+    case power::Level::Critical:
+      if (WiFi.getMode() != WIFI_OFF) {
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        Serial.println("POWER: Wi-Fi off until the cell recovers");
+      }
+      ui::enqueueToast("battery low - wifi paused");
+      break;
+    case power::Level::Empty:
+      shutdownFlatBattery();
+      break;
+  }
+  backlightSet(ui::afkActive() ? AFK_BL_DUTY : 255);   // re-apply the cap
 }
 
 void showBootStatus(const char* msg) {
@@ -2874,6 +2910,9 @@ void setup() {
   Serial.printf("BOOT: reset reason=%d\n", static_cast<int>(esp_reset_reason()));
   Serial0.println("UART0 Wi-Fi diagnostics ready");
 
+  const power::BootAction powerBoot = power::begin();
+  if (powerBoot == power::BootAction::SLEEP_SILENT) power::sleepUntilCrown(true);
+
 #if DISPLAY_TEST_ONLY
   Serial.println("DISPLAY TEST: initializing GC9A01, SPI 27 MHz");
 #endif
@@ -2887,6 +2926,8 @@ void setup() {
 #define TFT_ROTATION 0
 #endif
   tft.setRotation(TFT_ROTATION);
+
+  if (powerBoot == power::BootAction::SLEEP_WITH_NOTE) showFlatBatteryAndSleep(tft);
 
 #if SHOW_RESET_REASON
   esp_reset_reason_t resetReason = esp_reset_reason();
@@ -3022,7 +3063,6 @@ void setup() {
   seedDemoPlans();           // sim build: placeholder xStocks plans
 #endif
 
-  setupBattery();
   feedback::begin();          // PCB v1: buzzer GPIO17 + haptic GPIO18 (no-op off-PCB)
   feedback::setMuted(soundMuted);
   ui::setMuted(soundMuted);
@@ -3121,7 +3161,9 @@ void loop() {
 #endif
 
   otaSelfTestPoll();          // OTA rollback: confirm a new image once healthy
-  updateBattery();
+  power::update(nowMs);
+  updateBatteryUi();
+  if (power::levelChanged()) applyPowerLevel();
   feedback::update();         // walk the beep/buzz pattern (non-blocking)
   pollSerial();               // serial Wi-Fi provisioning (app-less setup)
   if (cmdPending()) processCommand();

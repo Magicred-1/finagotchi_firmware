@@ -16,6 +16,7 @@
 
 #include "feedback.h"
 #include "board.h"
+#include "power.h"
 
 #ifdef FINAGOTCHI_PCB_V1
 
@@ -60,8 +61,10 @@ void play(const Step* pat, uint8_t motorMs) {
 
   uint32_t now = millis();
   if (!motorMs || motorOn || static_cast<int32_t>(now - motorNextStart) < 0) return;
+  if (!power::motorAllowed()) return;   // low cell: sound only
   fgPwmWrite(MOTOR_PIN, MOTOR_CH, MOTOR_DUTY);
   motorOn = true;
+  power::noteMotor(true);
   motorPulseEnd = now + motorMs;
   motorNextStart = motorPulseEnd + MOTOR_REST_MS;
 }
@@ -91,6 +94,7 @@ void update() {
   if (motorOn && static_cast<int32_t>(now - motorPulseEnd) >= 0) {
     fgPwmWrite(MOTOR_PIN, MOTOR_CH, 0);
     motorOn = false;
+    power::noteMotor(false);
   }
 
   if (!active || now < stepEnd) return;
@@ -115,6 +119,7 @@ void fanfare() { play(PAT_FANFARE, 90); }
 void stop() {
   active = nullptr;
   motorOn = false;
+  power::noteMotor(false);
   fgPwmWrite(BUZZER_PIN, BUZZ_CH, 0);
   fgPwmWrite(MOTOR_PIN, MOTOR_CH, 0);
   digitalWrite(BUZZER_PIN, LOW);
