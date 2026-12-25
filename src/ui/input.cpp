@@ -124,6 +124,7 @@ void keypadRead(lv_indev_t*, lv_indev_data_t* data) {
 
 // Next moves through visible focusables; menu and portfolio lists wrap.
 void onNavShort() {
+  if (uiScreenVersusActive()) { uiScreenVersusTurn(1); return; }
   if (uiScreenGamesActive()) { uiScreenGamesNext(); return; }
   if (uiScreenStyleActive()) { uiScreenStyleNext(); return; }
   if (uiScreenLockActive()) { uiScreenLockNext(); return; }
@@ -161,6 +162,7 @@ void onNavShort() {
 
 // Breadboard long press / PCB short push = the current screen's action.
 void onConfirm(float nowSec) {
+  if (uiScreenVersusActive()) { uiScreenVersusActivate(); return; }
   if (uiScreenGamesActive()) { uiScreenGamesActivate(); return; }
   if (uiScreenStyleActive()) { uiScreenStyleActivate(nowSec); return; }
   if (uiScreenLockActive()) { uiScreenLockConfirm(); return; }
@@ -197,6 +199,11 @@ void onConfirm(float nowSec) {
 // Back cancels the code pad, closes detail, or leaves the current screen.
 // The breadboard's pet-screen menu shortcut is handled in uiInputUpdate.
 void onBack() {
+  if (uiScreenVersusActive()) {
+    uiScreenVersusBack();
+    Serial.println("BACK: versus");
+    return;
+  }
   if (uiScreenGamesActive()) {
     uiScreenGamesBack();
     Serial.println("BACK: games");
@@ -262,6 +269,7 @@ void backFeedback() {
 
 // Crown CCW = previous card/row/option. Lists wrap; Back handles exits.
 void onNavPrev() {
+  if (uiScreenVersusActive()) { uiScreenVersusTurn(-1); return; }
   if (uiScreenGamesActive()) { uiScreenGamesPrev(); return; }
   if (uiScreenStyleActive()) { uiScreenStylePrev(); return; }
   if (uiScreenLockActive()) { uiScreenLockPrev(); return; }
@@ -315,7 +323,7 @@ void IRAM_ATTR crownEdge() {
 void crownStep(int8_t dir) {
   if (ui::afkInput()) return;   // first detent after a nap only wakes
   if (CROWN_INVERT) dir = -dir;
-  feedback::click();          // detent tick: beep + motor tap
+  if (!uiGamesQuietCrown() && !uiVersusQuiet()) feedback::click();   // detent tick: beep + motor tap
   if (dir > 0) onNavShort();
   else onNavPrev();
 }
@@ -337,8 +345,9 @@ void pollCrown() {
   }
 
   bool petScreen = lv_screen_active() == g_ui.petScreen;
-  int8_t needed = petScreen ? CROWN_PET_TRANSITIONS_PER_STEP
-                            : CROWN_MENU_TRANSITIONS_PER_STEP;
+  const bool fine = petScreen || uiGamesFineCrown() || uiVersusPlaying();
+  int8_t needed = fine ? CROWN_PET_TRANSITIONS_PER_STEP
+                       : CROWN_MENU_TRANSITIONS_PER_STEP;
   if (abs(crownAcc) < needed || now - crownLastStep < CROWN_STEP_INTERVAL_MS) return;
   int8_t dir = crownAcc > 0 ? 1 : -1;
   crownAcc = petScreen ? 0 : crownAcc - dir * needed;

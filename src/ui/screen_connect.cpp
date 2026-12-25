@@ -48,6 +48,7 @@ void statusFill() {
   strlcpy(buf, statusText, sizeof(buf));
   if (buf[0] >= 'a' && buf[0] <= 'z') buf[0] -= 'a' - 'A';
   lv_label_set_text(statusLabel, buf);
+  lv_obj_set_hidden(statusLabel, !buf[0]);   // no empty backing
 }
 
 lv_obj_t* buildConnectScreen() {
@@ -68,6 +69,7 @@ lv_obj_t* buildConnectScreen() {
 
   statusLabel = uiLabelBox(connScr, &dm_sans_14, UI_COL_TEXT, 170);
   lv_obj_align(statusLabel, LV_ALIGN_TOP_MID, 0, 179);
+  uiOnSky(statusLabel);
   statusFill();
 
   uiSceneHint(connScr, "pair");

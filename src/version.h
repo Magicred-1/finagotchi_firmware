@@ -14,4 +14,4 @@
 #define FW_BUILD "dev"
 #endif
 
-constexpr const char* FW_VERSION = "1.6.1";
+constexpr const char* FW_VERSION = "1.6.2";

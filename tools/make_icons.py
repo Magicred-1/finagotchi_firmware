@@ -9,10 +9,23 @@ import pathlib
 PALETTE = {
     "N": 0x0B2858, "W": 0xF6FAFF, "B": 0x8DC9F6, "D": 0x2668B8, "C": 0x35D7FF,
     "Y": 0xFFD98A, "O": 0xF8B43C, "K": 0x8A5A1C, "R": 0xF36F7C, "G": 0x7ED6A7,
-    "P": 0xC4B5FD,
+    "P": 0xC4B5FD, "S": 0x8D9AB4, "L": 0xCBD5E8, "M": 0x55627C,
 }
 
 ICONS = {
+    "rock": """
+....NNNN....
+..NNLLSSNN..
+.NLLLSSSSSN.
+.NLLSSMMSSSN
+NLLSSSMMSSSN
+NLSSSSSSSSSN
+NSSMMSSSSSSN
+NSSMMSSSSMMN
+NSSSSSSSSMMN
+.NSSSSMSSSN.
+..NNSSSSNN..
+....NNNN....""",
     "feed": """
 ....NNNN....
 ..NNOOOONN..

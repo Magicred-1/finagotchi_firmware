@@ -4,17 +4,20 @@
 
 namespace {
 
-struct Theme { uint32_t top, middle, bottom, softCloud; };
+// The app's five-stop skies (src/theme/skies.ts), at its stops
+// (gradientStops.landing). softCloud is the app's far cloud on that sky.
+constexpr int STOPS = 5;
+const uint8_t STOP_AT[STOPS] = { 0, 30, 55, 83, 100 };   // percent of the height
+struct Theme { uint32_t stop[STOPS]; uint32_t softCloud; };
 
-// Order matches SCENE_THEMES in pet.cpp. Every sky stays dark enough for
-// white text; the first one is the landing page's.
+// Order matches SCENE_THEMES in pet.cpp.
 const Theme THEMES[] = {
-  { 0x0B2858, 0x174A8C, 0x2F74C4, 0x2A63AB },   // default
-  { 0x0B2858, 0x12546F, 0x1F8A86, 0x1F6E80 },   // aurora
-  { 0x2A1F55, 0x7A3A6B, 0xC2605F, 0x8F4A70 },   // sunset
-  { 0x060E1C, 0x0B2142, 0x153A6B, 0x17386A },   // midnight
-  { 0x1A1147, 0x3D2A86, 0x6B4BB8, 0x523A9C },   // galaxy
-  { 0x3A2A1C, 0x7A5520, 0xA87828, 0x8A6228 },   // gold
+  { { 0x163F82, 0x2E72C4, 0x22569F, 0x153974, 0x112F62 }, 0x498AD2 },   // default
+  { { 0x0A2A4A, 0x0E4A60, 0x1B8688, 0x7FD3C1, 0xCDEFE3 }, 0x4D7989 },   // aurora
+  { { 0x2B1F5E, 0x683A7D, 0xCF6079, 0xF5A57D, 0xFBDDBB }, 0x8F6D9F },   // sunset
+  { { 0x060B1C, 0x0A1533, 0x11224A, 0x1B3462, 0x28477B }, 0x4A5268 },   // midnight
+  { { 0x130B35, 0x2B1763, 0x5931A4, 0x9A7BDE, 0xD9CDF6 }, 0x62538C },   // galaxy
+  { { 0x3B2507, 0x754A0E, 0xC2831C, 0xF0C158, 0xFBE8B5 }, 0x99794D },   // gold
 };
 constexpr uint8_t THEME_COUNT = sizeof(THEMES) / sizeof(THEMES[0]);
 
@@ -126,9 +129,10 @@ void sky::setTheme(uint8_t id) {
   const Theme& t = THEMES[id];
   // RGB565 alone would show wide bands across 240 rows, so dither 8x8.
   for (int y = 0; y < SIZE; y++) {
-    bool upper = y < SIZE / 2;
-    uint32_t a = upper ? t.top : t.middle, b = upper ? t.middle : t.bottom;
-    int k = (upper ? y : y - SIZE / 2) * 256 / (SIZE / 2);
+    int at = y * 10000 / SIZE, seg = 0;        // hundredths of a percent
+    while (seg < STOPS - 2 && at >= STOP_AT[seg + 1] * 100) seg++;
+    uint32_t a = t.stop[seg], b = t.stop[seg + 1];
+    int k = (at - STOP_AT[seg] * 100) * 256 / ((STOP_AT[seg + 1] - STOP_AT[seg]) * 100);
     int rgb[3];
     for (int i = 0; i < 3; i++) {
       int from = channel(a, 16 - i * 8), to = channel(b, 16 - i * 8);

@@ -69,6 +69,7 @@ lv_obj_t* uiScenePet(lv_obj_t* scr);
 
 void uiSceneFrame(float nowSec, bool asleep);   // pet frame, clouds, dots, hints
 void uiSceneRedraw();                           // the sky theme changed
+void uiOnSky(lv_obj_t* label);                  // backing for text low on the sky
 
 // --- widgets ------------------------------------------------------------------
 

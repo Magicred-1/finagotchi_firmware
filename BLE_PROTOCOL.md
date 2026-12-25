@@ -297,7 +297,9 @@ truncated away.
 | `name:<1-24 chars>` | Set the pet name shown on the pet screen while the app is connected. Sent with every full sync and after renames; not persisted. Control characters and semicolons are replaced with spaces by the app. Long names need a negotiated payload large enough to hold the command |
 | `mood:<0-5>` | Blend to emotion (0.45 s ease) |
 | `item:<0-5>` | Equip collectible (instant) |
-| `bg:<name>` | Set the scene backdrop theme: `default` / `aurora` / `sunset` / `midnight` / `galaxy` / `gold` (mirrors the app's background picker). Optional — old apps never send it, unknown names are ignored; not persisted (the app is authoritative and can re-push on connect) |
+| `bg:<name>` | Set the sky: `default` / `aurora` / `sunset` / `midnight` / `galaxy` / `gold`, the app's backgrounds. Sent on connect and when the background changes. Optional — old apps never send it, unknown names are ignored. Persisted in NVS (`fina`/`bg`) |
+| `care:<seconds>` | Time left on the app's care clock (0–604800): seven bars under the name and a "Care: N days left" line, counted down on the device. Sent on connect and when the timer changes. The end time is persisted (`fina`/`careEnd`) once the wall clock is known. Since 1.6.2 |
+| `eat` / `eat:<TICKER>` | A meal eaten in the app: the pet eats a snack, or the token's coin. Since 1.6.2 |
 | `wallet:<base58>` / `wallet:clear` | The owner's public Solana address (32-44 base58 characters, never a key) for the Wallet screen. Persisted in NVS (`fina`/`wallet`) and written only when it changes; anything that is not base58 is ignored. The app sends it after every full sync and sends `wallet:clear` for a signed-out or demo account. Provisioned devices also take it from the cloud sync (`"wallet"` in `GET /device/state`) |
 | `look:<yaw>,<pitch>` | Steer gaze, degrees (yaw ±30, pitch ±25) |
 | `look:off` | Resume idle gaze wander |

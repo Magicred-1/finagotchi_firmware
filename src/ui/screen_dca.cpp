@@ -483,6 +483,7 @@ lv_obj_t* buildListScreen() {
   lv_obj_set_style_text_align(emptyLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_text(emptyLabel, "Pick what it eats, how much and how often");
   lv_obj_align(emptyLabel, LV_ALIGN_TOP_MID, 0, 146);
+  uiOnSky(emptyLabel);
 
   uiSceneHint(listScr, "open");
 

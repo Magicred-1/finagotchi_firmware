@@ -31,3 +31,12 @@ uint8_t nearbyCopyPeers(NearbyPeer* out, uint8_t maxPeers);
 bool nearbyIsDemo();
 bool nearbyRadioEnabled();
 int nearbyZone(int16_t rssi);   // 0 near, 1 mid, 2 far
+
+// Two-player games (games/link.h). While one is on, the radio scans without
+// pause and advertises the game packet in place of the presence beacon.
+uint32_t nearbyId();
+bool nearbyGameAvailable();     // false while the phone app is connected
+void nearbyGameBegin();
+void nearbyGameSend(const uint8_t* data);          // vs::PACKET_SIZE bytes
+bool nearbyGameRead(uint8_t* data);                // next packet heard, if any
+void nearbyGameEnd();           // keeps sending the last packet for a moment

@@ -3,6 +3,7 @@
 
   - name (or life stage) at the top, with the 12 growth steps along the bezel;
     the same dots run as a light while the device waits for the phone
+  - the care clock under the name, one bar per day, as on the app and website
   - Wi-Fi and battery at the shoulders
   - streak / points / happiness on the cloud floor; new points count up and
     a "+n" floats off them
@@ -22,6 +23,14 @@ namespace {
 constexpr int32_t LINE_W = 138;      // visible width at the bottom line
 constexpr int8_t  LINE_HINT = -1;
 constexpr int8_t  LINE_POKE = -2;
+constexpr int8_t  LINE_CARE = -3;
+
+// Care clock: seven bars, one per day left.
+constexpr int32_t CARE_DAYS = 7;
+constexpr int32_t DAY_SEC = 24 * 60 * 60;
+constexpr int32_t CARE_BAR_W = 9, CARE_BAR_H = 4, CARE_GAP = 2;
+constexpr int32_t CARE_W = CARE_DAYS * CARE_BAR_W + (CARE_DAYS - 1) * CARE_GAP;
+constexpr int32_t CARE_Y = 44;   // clear of the name above and a crown below
 
 #ifdef FINAGOTCHI_PCB_V1
 const char* const MENU_HINT = "Turn the crown for more";
@@ -46,6 +55,9 @@ lv_obj_t* bubbleText;
 lv_obj_t* bubbleTail[2];
 lv_obj_t* toast;
 lv_obj_t* food;
+lv_obj_t* careBars;
+int32_t careSec = -1;        // seconds left on the care clock; -1 = unknown
+int32_t careShownPx = -1;    // filled width last drawn
 lv_timer_t* mealTimer;       // running until the pet has swallowed
 char mealWords[24] = "";     // toasted after the meal
 
@@ -78,10 +90,26 @@ void lineText(const char* text) {
   if (strcmp(lv_label_get_text(line), text) != 0) lv_label_set_text(line, text);
 }
 
+// "5 days left", then hours, then minutes, as the app words it.
+void careWords(char* buf, size_t n) {
+  const long sec = careSec < 0 ? 0 : careSec;
+  const long count = sec >= DAY_SEC ? sec / DAY_SEC : sec >= 3600 ? sec / 3600 : sec / 60;
+  const char* unit = sec >= DAY_SEC ? "day" : sec >= 3600 ? "hour" : "min";
+  const bool plural = count != 1 && sec >= 3600;
+  snprintf(buf, n, "Care: %ld %s%s left", count, unit, plural ? "s" : "");
+}
+
 void lineFill() {
   if (waiting) {
     lineStyle(false);
     lineText("Open the app to pair");
+    return;
+  }
+  if (lineSlot == LINE_CARE && careSec >= 0) {
+    char words[32];
+    careWords(words, sizeof(words));
+    lineStyle(careSec < DAY_SEC);
+    lineText(words);
     return;
   }
   if (lineSlot < 0 || lineSlot >= g_ui.planCount) {
@@ -106,13 +134,15 @@ void lineFill() {
   lineText(buf);
 }
 
-// The enabled plans, then the two hints, then around again.
+// The care clock, the enabled plans, then the two hints, then around again.
 void lineRotate(lv_timer_t*) {
   int8_t before = lineSlot;
   if (lineSlot == LINE_HINT) {
     lineSlot = LINE_POKE;
+  } else if (lineSlot == LINE_POKE && careSec >= 0) {
+    lineSlot = LINE_CARE;
   } else {
-    int8_t next = lineSlot == LINE_POKE ? 0 : lineSlot + 1;
+    int8_t next = lineSlot < 0 ? 0 : lineSlot + 1;
     while (next < g_ui.planCount && !g_ui.plans[next].enabled) next++;
     lineSlot = next < g_ui.planCount ? next : LINE_HINT;
   }
@@ -125,10 +155,39 @@ void lineRotate(lv_timer_t*) {
 constexpr int32_t BUBBLE_TEXT_W = 148;
 constexpr int32_t BUBBLE_BOTTOM = 66;    // just over the pet's head
 
+void careDraw(lv_event_t* e) {
+  if (careSec < 0) return;
+  lv_layer_t* layer = lv_event_get_layer(e);
+  lv_area_t c;
+  lv_obj_get_coords(lv_event_get_target_obj(e), &c);
+  lv_draw_fill_dsc_t dsc;
+  lv_draw_fill_dsc_init(&dsc);
+  dsc.radius = 2;
+  for (int32_t day = 0; day < CARE_DAYS; day++) {
+    const int32_t x = c.x1 + day * (CARE_BAR_W + CARE_GAP);
+    lv_area_t a = { x, c.y1, x + CARE_BAR_W - 1, c.y2 };
+    dsc.color = UI_COL_CLOUD;
+    dsc.opa = LV_OPA_30;
+    lv_draw_fill(layer, &dsc, &a);
+    int32_t fill = careShownPx - day * CARE_BAR_W;
+    if (fill <= 0) continue;
+    a.x2 = x + (fill > CARE_BAR_W ? CARE_BAR_W : fill) - 1;
+    dsc.color = careSec < DAY_SEC ? UI_COL_REWARD : UI_COL_PRIMARY;
+    dsc.opa = LV_OPA_COVER;
+    lv_draw_fill(layer, &dsc, &a);
+  }
+}
+
+// The bars step aside for a toast or a speech bubble.
+void careShow(bool show) {
+  lv_obj_set_hidden(careBars, !show || careSec < 0);
+}
+
 // A wide bubble reaches the shoulders, so Wi-Fi and battery step aside for it.
 void shouldersShow(bool show) {
   lv_obj_set_hidden(wifiLabel, !show);
   lv_obj_set_hidden(battLabel, !show || !battKnown);
+  careShow(show && !toast);
 }
 
 void bubbleHide() {
@@ -203,7 +262,10 @@ void toastDone(lv_anim_t* a) {
   lv_obj_t* t = static_cast<lv_obj_t*>(a->var);
   if (t == toast) {
     toast = nullptr;
-    if (lv_obj_is_hidden(bubble)) lv_obj_set_hidden(nameLabel, false);
+    if (lv_obj_is_hidden(bubble)) {
+      lv_obj_set_hidden(nameLabel, false);
+      careShow(true);
+    }
   }
   lv_obj_delete_async(t);
 }
@@ -299,6 +361,11 @@ lv_obj_t* uiScreenPetCreate() {
   lv_obj_set_style_pad_ver(line, 1, 0);
   lv_obj_align(line, LV_ALIGN_TOP_MID, 0, 205);
 
+  careBars = uiBox(petScr, CARE_W, CARE_BAR_H);
+  lv_obj_set_pos(careBars, 120 - CARE_W / 2, CARE_Y);
+  lv_obj_add_event_cb(careBars, careDraw, LV_EVENT_DRAW_MAIN, nullptr);
+  lv_obj_set_hidden(careBars, true);
+
   bubbleBuild();
   nameFill();
   lineFill();
@@ -335,6 +402,27 @@ void uiScreenPetSetStats(uint32_t streakDays, uint32_t points, uint8_t happiness
   // An unhappy pet's heart loses its color.
   lv_obj_set_style_image_recolor(heartIcon, UI_COL_INK_MUTED, 0);
   lv_obj_set_style_image_recolor_opa(heartIcon, happy > 25 ? LV_OPA_TRANSP : LV_OPA_70, 0);
+}
+
+void uiScreenPetSetCare(int32_t secondsLeft) {
+  // Called every loop pass, so only a visible change redraws.
+  const int32_t sec = secondsLeft < 0 ? -1 : secondsLeft;
+  if (sec == careSec) return;
+  const int32_t full = CARE_DAYS * CARE_BAR_W;
+  const int32_t px = sec < 0 ? -1 : static_cast<int32_t>(
+      (static_cast<int64_t>(sec) * full + CARE_DAYS * DAY_SEC - 1) / (CARE_DAYS * DAY_SEC));
+  const bool urgentChanged = (sec >= 0 && sec < DAY_SEC) != (careSec >= 0 && careSec < DAY_SEC);
+  char before[32], after[32];
+  careWords(before, sizeof(before));
+  const bool known = (sec >= 0) != (careSec >= 0);
+  careSec = sec;
+  careWords(after, sizeof(after));
+  if (known || px != careShownPx || urgentChanged) {
+    careShownPx = px;
+    careShow(!toast && lv_obj_is_hidden(bubble));
+    lv_obj_invalidate(careBars);
+  }
+  if (lineSlot == LINE_CARE && (strcmp(before, after) != 0 || urgentChanged)) lineFill();
 }
 
 void uiScreenPetSetSubStage(uint8_t subStage) {
@@ -388,6 +476,7 @@ void uiScreenPetToast(const char* text, bool reward) {
   if (msg[0] >= 'a' && msg[0] <= 'z') msg[0] -= 'a' - 'A';
 
   lv_obj_set_hidden(nameLabel, true);   // the toast lands over its lower half
+  careShow(false);
   toast = uiLabel(lv_layer_top(), &dm_sans_14, reward ? UI_COL_ON_REWARD : UI_COL_INK);
   lv_obj_set_style_bg_color(toast, reward ? UI_COL_REWARD : UI_COL_CLOUD, 0);
   lv_obj_set_style_bg_opa(toast, LV_OPA_COVER, 0);

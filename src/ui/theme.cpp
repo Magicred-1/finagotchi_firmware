@@ -250,6 +250,13 @@ void uiSceneFrame(float nowSec, bool asleep) {
   if (s->hint && s->hintText[1][0] && now - s->hintAt >= HINT_MS) hintShow(s, s->hintShown ^ 1);
 }
 
+// The app's skies are pale near the bottom, where white text would fade out.
+void uiOnSky(lv_obj_t* label) {
+  lv_obj_set_style_bg_color(label, UI_COL_BG, 0);
+  lv_obj_set_style_bg_opa(label, LV_OPA_50, 0);
+  lv_obj_set_style_radius(label, 12, 0);
+}
+
 void uiSceneRedraw() {
   if (lv_screen_active()) lv_obj_invalidate(lv_screen_active());
 }

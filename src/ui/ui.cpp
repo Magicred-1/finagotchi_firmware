@@ -299,6 +299,10 @@ void ui::enqueueRewardToast(const char* text) {
   uiScreenPetToast(text, true);   // dca:hit: app amber, the "magic moment"
 }
 
+void ui::setCare(int32_t secondsLeft) {
+  if (g_ui.ready) uiScreenPetSetCare(secondsLeft);
+}
+
 void ui::petSays(const char* text, bool party) {
   if (g_ui.ready) uiScreenPetSay(text, party);
 }
@@ -436,6 +440,10 @@ void ui::showOtaConfirm(const char* newVersion, uint32_t size) {
 
 bool ui::afkActive() {
   return afkOn;
+}
+
+void ui::keepAwake() {
+  afkLastActivity = millis();
 }
 
 void ui::screenSleep() {

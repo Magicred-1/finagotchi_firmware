@@ -78,6 +78,7 @@ lv_obj_t* uiScreenPetCreate();
 void uiScreenPetSyncWait(bool on);
 void uiScreenPetSetStats(uint32_t streakDays, uint32_t points, uint8_t happiness);
 void uiScreenPetSetSubStage(uint8_t subStage);
+void uiScreenPetSetCare(int32_t secondsLeft);   // <0 hides the care clock
 void uiScreenPetSetName(const char* name);
 void uiScreenPetSetConnected(bool connected);
 void uiScreenPetSetBattery(int pct);     // <0 hides (USB power)
@@ -205,3 +206,25 @@ void uiScreenGamesNext();
 void uiScreenGamesPrev();
 void uiScreenGamesActivate();
 void uiScreenGamesBack();
+void uiScreenGamesShowFriends(uint8_t focus);
+bool uiGamesFineCrown();     // every crown detent counts
+bool uiGamesQuietCrown();    // no click per detent
+
+// screen_versus.cpp — two-player games over BLE, lazy build + free.
+void uiScreenVersusShow(uint8_t game);
+void uiScreenVersusFreed();
+bool uiScreenVersusActive();
+void uiScreenVersusTurn(int direction);
+void uiScreenVersusActivate();
+void uiScreenVersusBack();
+bool uiVersusPlaying();
+bool uiVersusQuiet();
+
+// arena_draw.cpp — paddles, balls and rings drawn by hand, centred on the panel.
+lv_obj_t* uiArena(lv_obj_t* parent, lv_event_cb_t draw);
+lv_layer_t* uiArenaLayer(lv_event_t* e);                             // in the draw callback
+void uiArenaArc(lv_layer_t* layer, float from, float to, int radius, int width,
+                lv_color_t color, lv_opa_t opa);
+void uiArenaBall(lv_layer_t* layer, float x, float y, int r);
+void uiArenaTouchBall(lv_obj_t* arena, float x, float y, int r);      // redraw there
+void uiArenaTouchArc(lv_obj_t* arena, float angle, float half, int radius, int width);

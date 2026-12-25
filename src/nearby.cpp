@@ -1,4 +1,5 @@
 #include "nearby.h"
+#include "games/link.h"
 
 #ifndef NEARBY_BLE
 #define NEARBY_BLE 0
@@ -40,6 +41,21 @@ uint8_t localSequence = 0;
 uint32_t actionUntil = 0;
 bool stateDirty = true;
 
+constexpr uint16_t SCAN_WINDOW = 30;     // of every 100: presence only needs a glance
+constexpr uint8_t GAME_INBOX = 8;
+constexpr uint32_t GAME_GOODBYE_MS = 1200;
+constexpr uint32_t GAME_ADVERT_GAP_MS = 60;
+bool gameOn = false;             // a game screen is open
+bool gameRadio = false;          // the radio is in game mode
+bool gameDirty = false;
+bool phoneLinked = false;
+uint32_t gameOffAt = 0;          // goodbye: leave game mode at this time
+uint32_t gameSentAt = 0;
+uint8_t gameOut[vs::PACKET_SIZE];
+uint8_t inbox[GAME_INBOX][vs::PACKET_SIZE];
+uint8_t inboxHead = 0;
+uint8_t inboxCount = 0;
+
 #if NEARBY_BLE
 BLEScan* scan = nullptr;
 bool scanning = false;
@@ -62,30 +78,72 @@ void buildPacket(uint8_t* p) {
 }
 
 #if NEARBY_BLE
-void updateAdvertisement(bool force = false) {
-  if (!stateDirty && !force) return;
-  uint32_t now = millis();
-  if (!force && now < nextAdvUpdate) return;
-  uint8_t packet[PACKET_SIZE];
-  buildPacket(packet);
+void advertise(uint8_t* packet, size_t len) {
   BLEAdvertisementData data;
   #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  data.setManufacturerData(String(reinterpret_cast<const char*>(packet), sizeof(packet)));
+  data.setManufacturerData(String(reinterpret_cast<const char*>(packet), len));
 #else
-  data.setManufacturerData(std::string(reinterpret_cast<char*>(packet), sizeof(packet)));
+  data.setManufacturerData(std::string(reinterpret_cast<char*>(packet), len));
 #endif
   BLEAdvertising* advertising = BLEDevice::getAdvertising();
   advertising->stop();
   advertising->setScanResponseData(data);
   advertising->setScanResponse(true);
   advertising->start();
+}
+
+void updateAdvertisement(bool force = false) {
+  if (!stateDirty && !force) return;
+  uint32_t now = millis();
+  if (!force && now < nextAdvUpdate) return;
+  uint8_t packet[PACKET_SIZE];
+  buildPacket(packet);
+  advertise(packet, sizeof(packet));
   stateDirty = false;
   nextAdvUpdate = now + 2000;
+}
+
+void leaveGameRadio() {
+  if (!gameRadio) return;
+  scan->stop();
+  scan->clearResults();
+  scan->setWindow(SCAN_WINDOW);
+  scanning = false;
+  gameRadio = false;
+  stateDirty = true;             // the presence beacon comes back
+  nextAdvUpdate = 0;
+  nextScan = millis() + 500;
+  Serial.println("VS: radio back to nearby");
+}
+
+void runGameRadio() {
+  const uint32_t now = millis();
+  if (!gameRadio) {
+    if (scanning) { scan->stop(); scanning = false; }
+    scan->setWindow(80);         // listen most of the time
+    if (!scan->start(0, [](BLEScanResults) {}, false)) return;   // try again next loop
+    scanning = true;
+    gameRadio = true;
+    Serial.printf("VS: radio in game mode, heap=%u\n", ESP.getFreeHeap());
+  }
+  if (gameDirty && now - gameSentAt >= GAME_ADVERT_GAP_MS) {
+    advertise(gameOut, sizeof(gameOut));
+    gameDirty = false;
+    gameSentAt = now;
+  }
 }
 
 class NearbyCallbacks : public BLEAdvertisedDeviceCallbacks {
   void onResult(BLEAdvertisedDevice device) override {
     const auto raw = device.getManufacturerData();   // std::string (core 2) or String (core 3)
+    if (gameRadio && raw.length() == vs::PACKET_SIZE) {
+      portENTER_CRITICAL(&nearbyMux);
+      memcpy(inbox[(inboxHead + inboxCount) % GAME_INBOX], raw.c_str(), vs::PACKET_SIZE);
+      if (inboxCount < GAME_INBOX) inboxCount++;
+      else inboxHead = (inboxHead + 1) % GAME_INBOX;   // drop the oldest
+      portEXIT_CRITICAL(&nearbyMux);
+      return;
+    }
     if (raw.length() != PACKET_SIZE) return;
     const uint8_t* p = reinterpret_cast<const uint8_t*>(raw.c_str());
     if (p[0] != 0xFF || p[1] != 0xFF || p[2] != 'F' || p[3] != 'G' || p[4] != 1) return;
@@ -148,7 +206,7 @@ void nearbyBegin() {
   scan->setAdvertisedDeviceCallbacks(&callbacks, true);
   scan->setActiveScan(true);
   scan->setInterval(100);
-  scan->setWindow(30);
+  scan->setWindow(SCAN_WINDOW);
   nextScan = millis() + 1000;
 #endif
 }
@@ -169,7 +227,13 @@ void nearbyUpdate(bool appConnected, bool displaySleeping,
   (void)appConnected;
   (void)displaySleeping;
 #endif
+  phoneLinked = appConnected;
 #if NEARBY_BLE
+  if (gameRadio && (appConnected || (!gameOn && millis() >= gameOffAt))) leaveGameRadio();
+  if (!appConnected && (gameOn || gameRadio)) {
+    runGameRadio();
+    return;
+  }
   if (appConnected || displaySleeping) {
     if (scanning) {
       scan->stop();
@@ -262,6 +326,43 @@ bool nearbyRadioEnabled() {
 #else
   return false;
 #endif
+}
+
+uint32_t nearbyId() { return localId; }
+
+bool nearbyGameAvailable() { return nearbyRadioEnabled() && !phoneLinked; }
+
+void nearbyGameBegin() {
+  gameOn = true;
+  memset(gameOut, 0, sizeof(gameOut));    // so the first packet is always sent
+  portENTER_CRITICAL(&nearbyMux);
+  inboxHead = inboxCount = 0;
+  portEXIT_CRITICAL(&nearbyMux);
+}
+
+void nearbyGameSend(const uint8_t* data) {
+  if (memcmp(gameOut, data, sizeof(gameOut)) == 0) return;
+  memcpy(gameOut, data, sizeof(gameOut));
+  gameDirty = true;
+}
+
+bool nearbyGameRead(uint8_t* data) {
+  bool got = false;
+  portENTER_CRITICAL(&nearbyMux);
+  if (inboxCount) {
+    memcpy(data, inbox[inboxHead], vs::PACKET_SIZE);
+    inboxHead = (inboxHead + 1) % GAME_INBOX;
+    inboxCount--;
+    got = true;
+  }
+  portEXIT_CRITICAL(&nearbyMux);
+  return got;
+}
+
+void nearbyGameEnd() {
+  if (!gameOn) return;
+  gameOn = false;
+  gameOffAt = millis() + GAME_GOODBYE_MS;
 }
 
 int nearbyZone(int16_t rssi) {

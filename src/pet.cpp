@@ -353,8 +353,8 @@ const std::array<ReactKey, 9> KEYS_DANCE = {{{0,1,0},{0.11f,1.06f,-14},{0.22f,0.
                                              {0.44f,0.94f,14},{0.55f,1.06f,-14},{0.66f,0.94f,14},
                                              {0.77f,1.04f,-8},{0.95f,1,0}}};
 
-// The app's background names (store.ts BACKGROUND_COLORS); sky.cpp holds the
-// matching colors in the same order.
+// The app's background names (features/pet/store.ts PetBackground); sky.cpp
+// holds the matching colors in the same order.
 const char* const SCENE_THEMES[FinagotchiPet::kSceneThemeCount] = {
   "default", "aurora", "sunset", "midnight", "galaxy", "gold",
 };

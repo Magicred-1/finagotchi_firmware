@@ -150,7 +150,14 @@ uint8_t  mood = static_cast<uint8_t>(PetMoodId::MOOD_CALM);
 uint8_t  item = static_cast<uint8_t>(PetItem::ITEM_NONE);
 uint32_t points = 0;
 uint8_t  happiness = 50;
-uint8_t  bgTheme = 0;   // PetCanvas scene theme (menu backdrop row / bg:)
+uint8_t  bgTheme = 0;   // the sky, one of the app's backgrounds (bg:), NVS "fina"/"bg"
+
+// The app's care clock (care:<seconds>). Counted down here between syncs; the
+// end time is also saved as a unix epoch so it survives a restart.
+constexpr uint32_t CARE_MAX_SEC = 7 * 24 * 60 * 60;
+bool     careKnown = false;
+uint32_t careEndMs = 0;      // millis() when it runs out
+uint32_t careEndEpoch = 0;   // the same, as wall clock; 0 = not saved
 
 // Parental lock (optional 4-digit code, NVS "fina"). When set, the device
 // boots locked: the pet animates but the money screens ask for the code.
@@ -429,6 +436,59 @@ void noteStreak() {
   prefs.end();
 }
 
+// Keeps the chosen sky across restarts. Only a change is written.
+void setSky(uint8_t id) {
+  if (id == bgTheme) return;
+  bgTheme = id;
+  pet.setSceneTheme(bgTheme);
+  prefs.begin("fina", false);
+  prefs.putUChar("bg", bgTheme);
+  prefs.end();
+  ui::setMenuBackdrop(FinagotchiPet::sceneThemeName(bgTheme));
+}
+
+int32_t careLeftSec() {
+  if (!careKnown) return -1;
+  int32_t ms = static_cast<int32_t>(careEndMs - millis());
+  if (ms > 0) return ms / 1000;
+  careEndMs = millis();   // stays empty however long the device runs on
+  return 0;
+}
+
+void saveCareEnd(uint32_t end) {
+  if (end == careEndEpoch) return;
+  careEndEpoch = end;
+  prefs.begin("fina", false);
+  prefs.putUInt("careEnd", careEndEpoch);
+  prefs.end();
+}
+
+void setCare(uint32_t sec) {
+  careKnown = true;
+  careEndMs = millis() + sec * 1000;
+  uint32_t end = timeSynced ? static_cast<uint32_t>(time(nullptr)) + sec : 0;
+  // Every sync repeats the same end time; spare the flash.
+  uint32_t moved = end > careEndEpoch ? end - careEndEpoch : careEndEpoch - end;
+  if (!end || moved > 300) saveCareEnd(end);
+  ui::setCare(careLeftSec());
+}
+
+// Every loop pass. Once the time is known, a saved clock comes back, and one
+// that arrived before then is saved.
+void careTick() {
+  if (timeSynced) {
+    uint32_t now = static_cast<uint32_t>(time(nullptr));
+    if (!careKnown && careEndEpoch) {
+      uint32_t sec = careEndEpoch > now ? careEndEpoch - now : 0;
+      careKnown = true;
+      careEndMs = millis() + (sec > CARE_MAX_SEC ? CARE_MAX_SEC : sec) * 1000;
+    } else if (careKnown && !careEndEpoch) {
+      saveCareEnd(now + careLeftSec());
+    }
+  }
+  ui::setCare(careLeftSec());
+}
+
 // Sets the 1-12 stage and the body that goes with it, and saves it. Only a
 // change is written, so repeated syncs cost no flash wear.
 void setGrowth(int n, float nowSec) {
@@ -560,17 +620,29 @@ void handleCommand(const char* cmd) {
     blePushState(pet.state());
   }
   else if (strncmp(cmd, "bg:", 3) == 0) {
-    // Scene backdrop theme (PetCanvas BACKGROUND_COLORS names). Optional:
-    // old apps never send it, unknown names are ignored.
+    // The app's background. Optional: old apps never send it, unknown names
+    // are ignored.
     int t = FinagotchiPet::sceneThemeForName(cmd + 3);
     if (t >= 0) {
-      bgTheme = static_cast<uint8_t>(t);
-      pet.setSceneTheme(bgTheme);
-      ui::setMenuBackdrop(FinagotchiPet::sceneThemeName(bgTheme));
+      setSky(static_cast<uint8_t>(t));
       Serial.printf("BLE: scene theme '%s'\n", FinagotchiPet::sceneThemeName(bgTheme));
     } else {
       Serial.printf("BLE: unknown bg '%s'\n", cmd + 3);
     }
+  }
+  else if (strncmp(cmd, "care:", 5) == 0) {
+    // Seconds left on the app's care clock.
+    char* end = nullptr;
+    unsigned long sec = strtoul(cmd + 5, &end, 10);
+    if (end == cmd + 5 || *end) {
+      Serial.println("BLE: bad care value");
+      return;
+    }
+    setCare(static_cast<uint32_t>(sec > CARE_MAX_SEC ? CARE_MAX_SEC : sec));
+  }
+  else if (strcmp(cmd, "eat") == 0 || strncmp(cmd, "eat:", 4) == 0) {
+    // Fed in the app: the same meal here. A token's coin for a buy, else a snack.
+    ui::petEats(cmd[3] == ':' ? cmd + 4 : nullptr, nullptr);
   }
   else if (strncmp(cmd, "item:", 5) == 0) {
     long it = strtol(cmd + 5, nullptr, 10);
@@ -1521,9 +1593,7 @@ void actionSelectMood(uint8_t idx, float nowSec) {
 // only — the app's bg: write overrides it on connect. (bgTheme itself is
 // declared with the other BLE-mirrored state above.)
 void actionCycleBackdrop() {
-  bgTheme = (bgTheme + 1) % FinagotchiPet::kSceneThemeCount;
-  pet.setSceneTheme(bgTheme);
-  ui::setMenuBackdrop(FinagotchiPet::sceneThemeName(bgTheme));
+  setSky((bgTheme + 1) % FinagotchiPet::kSceneThemeCount);
   Serial.printf("Menu: backdrop=%s\n", FinagotchiPet::sceneThemeName(bgTheme));
 }
 
@@ -1977,6 +2047,9 @@ void loadStats() {
   soundMuted = prefs.getBool("mute", false);
   prefs.getString("wallet", ownerWallet, sizeof(ownerWallet));
   if (!walletValid(ownerWallet)) ownerWallet[0] = 0;
+  bgTheme = prefs.getUChar("bg", 0);
+  if (bgTheme >= FinagotchiPet::kSceneThemeCount) bgTheme = 0;
+  careEndEpoch = prefs.getUInt("careEnd", 0);
   prefs.end();
   if (pinSet) pinArmLockout();   // a reboot must not reset the guess budget
 }
@@ -3021,6 +3094,7 @@ void setup() {
   updateStreakFromTime();    // may bump streak if a new day started
 
   pet.begin(&tft, 88.0f);    // smaller pet, room for the stats bar
+  pet.setSceneTheme(bgTheme);   // begin() starts on the default sky
   pet.setState(petStateForStage(subStage), millis() / 1000.0f);
 #if SHOW_RESET_REASON
   tft.fillScreen(TFT_WHITE);
@@ -3037,6 +3111,7 @@ void setup() {
                           actionOtaCancelled, actionPinLockoutMs,
                           startPairingWindow, actionSetMuted };
   ui::begin(&tft, &pet, actions);
+  ui::setMenuBackdrop(FinagotchiPet::sceneThemeName(bgTheme));   // the saved sky
   ui::setSubStage(subStage);
   ui::setLocked(pinSet);                     // parental gate (NVS "fina"/"pinset")
   ui::setMenuLock(pinSet ? "on" : "off");
@@ -3246,6 +3321,7 @@ void loop() {
 
   // Wall clock for the DCA countdown text (0 = never synced -> "--").
   ui::setEpoch(timeSynced ? static_cast<uint32_t>(time(nullptr)) : 0);
+  careTick();
 
   // Poll task handoffs: stashed gain toasts, then updated plan slots.
   while (toastTail != toastHead) {

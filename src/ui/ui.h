@@ -48,6 +48,9 @@ void renderPetFrame(float nowSec); // pet scene -> LVGL canvas; FRAME_MS cadence
 // Bottom stats bar: streak days / points / happiness (0-100).
 void setStats(uint32_t streakDays, uint32_t points, uint8_t happiness);
 
+// The app's care clock under the name: seconds left, -1 = unknown (hidden).
+void setCare(int32_t secondsLeft);
+
 // 12-stage badge on the pet screen; shows the app-provided name while connected.
 void setSubStage(uint8_t subStage);
 void setPetName(const char* name);
@@ -143,6 +146,7 @@ void setWifiOnline(bool online);
 // after sleep only wakes (afkInput returns true, the action is consumed);
 // toasts also wake so a dca:hit is never missed.
 bool afkActive();
+void keepAwake();   // a game in progress counts as activity
 bool afkInput();   // input.cpp: note activity; true = it consumed a wake
 
 // Display sleep: on long cancel only. The screen stays on by itself unless
