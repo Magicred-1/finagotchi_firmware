@@ -4,7 +4,7 @@
 
 | Env | Board | Chip | Core |
 |---|---|---|---|
-| `pcb-v23` | PCB V2.3 (current, batch 1) | ESP32-C5-WROOM-1-N16R8 | Arduino-ESP32 3.3 (pioarduino), NimBLE |
+| `pcb-v23` | PCB V2.3 / V2.4 (current, batch 1) | ESP32-C5-WROOM-1-N16R8 | Arduino-ESP32 3.3 (pioarduino), NimBLE |
 | `pcb-v1` | PCB v1 | ESP32-S3-WROOM-1-N8R2 | Arduino-ESP32 2.x, Bluedroid |
 | `esp32-s3` | breadboard | ESP32-S3 DevKitC | Arduino-ESP32 2.x, Bluedroid |
 | `esp32-s3-sim` | Wokwi simulator | ESP32-S3 | never flashed to hardware |

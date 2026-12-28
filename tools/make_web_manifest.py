@@ -12,7 +12,7 @@ import sys
 BOARDS = {
     "esp32-s3": ("Finagotchi ESP32-S3", "ESP32-S3", 0x0),
     "pcb-v1": ("Finagotchi V1", "ESP32-S3", 0x0),
-    "pcb-v23": ("Finagotchi V2.3", "ESP32-C5", 0x2000),
+    "pcb-v23": ("Finagotchi V2.4", "ESP32-C5", 0x2000),
 }
 
 

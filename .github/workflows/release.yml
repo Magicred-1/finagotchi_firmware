@@ -74,6 +74,7 @@ jobs:
             cp "$(out "$ENV")/partitions.bin" "release/finagotchi-$ENV-$VERSION-partitions.bin"
             cp "$CORE/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" "release/finagotchi-$ENV-$VERSION-boot_app0.bin"
           done
+          python3 tools/make_factory_image.py "$VERSION" pcb-v23 release
           cd release
           shasum -a 256 *.bin > SHA256SUMS.txt
           python3 ../tools/make_manifest.py "$VERSION" "$GH_REPO" "$GH_TAG" . manifest-snippet.json
@@ -92,7 +93,8 @@ jobs:
           ### Install
           - **USB:** https://finagotchi.app/firmware, or build it yourself:
             - PCB v1 / breadboard: `pio run -e <build> -t upload`
-            - PCB V2.3: `tools/pio-c5.sh run -e pcb-v23 -t upload`
+            - PCB V2.3 / V2.4: `tools/pio-c5.sh run -e pcb-v23 -t upload`
+          - **Factory (PCB V2.3 / V2.4):** flash `finagotchi-pcb-v23-<version>-factory.bin` at `0x0`. It is the whole device in one file and starts with blank settings.
           - **Over the air:** devices update themselves once this version is published to the API (see below).
           - Devices still on the old `huge_app` partition table (any pre-OTA build) need one USB flash first. Every update after that is wireless.
 
